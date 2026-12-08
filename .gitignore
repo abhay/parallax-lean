@@ -27,3 +27,13 @@ Candidate_*.lean
 .commit-msg
 HANDOFF.md
 .DS_Store
+
+# LaTeX build artifacts & paper bundles
+paper/*.pdf
+paper/*.tar.gz
+paper/arxiv_paper*/
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out

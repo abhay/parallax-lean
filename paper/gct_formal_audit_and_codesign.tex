@@ -1,0 +1,339 @@
+\documentclass[10.5pt]{article}
+
+\usepackage[left=0.82in,right=0.82in,top=0.76in,bottom=0.78in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{multicol}
+\usepackage{titlesec}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+
+\setlength{\parskip}{0.32em}
+\setlength{\parindent}{0pt}
+\emergencystretch=1.5em
+\setlist{nosep, leftmargin=1.5em, itemsep=2pt, topsep=2pt}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{0.95em}{0.35em}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{0.75em}{0.25em}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newcommand{\code}[1]{{\small\nolinkurl{#1}}}
+\newcommand{\thmid}[1]{{\scriptsize\color{black!70}\nolinkurl{#1}}}
+
+\begin{document}
+
+\begin{center}
+  \rule{\linewidth}{1.2pt}\\[0.55em]
+  {\Large\bfseries Formally Auditing and Resolving Architectural Scaling Gaps in\\[0.22em]
+  Geometric Context Transformers for Closed-Loop Robotics}\\[0.48em]
+  \rule{\linewidth}{0.5pt}\\[0.8em]
+  {\large Abhay Kumar}\\[0.2em]
+  {\small December 2026}
+\end{center}
+
+\vspace{0.3em}
+\begin{quote}
+\small
+\textbf{Abstract.} Streaming 3D reconstruction transformers such as the Geometric Context Transformer (GCT / \texttt{Robbyant/lingbot-map})~\cite{chen2026lingbotmap} aim to maintain globally consistent geometry and camera poses over long horizons ($10{,}000+$ frames) at near-constant per-frame cost. In safety-critical closed-loop robotics, unstated scaling and geometric assumptions become severe failure modes. We present a machine-checked \textbf{Lean~4.36} formal audit---corroborated line-by-line against the published \texttt{Robbyant/lingbot-map} codebase---of four structural gaps in GCT: (1) linear $O(T)$ per-frame KV-cache growth and quadratic $\Omega(T^2)$ cumulative attention compute despite $O(1)$ claims; (2) unbounded $1/s$ (and $1/s^2$) relative translation gradient explosion under near-wall anchor initialization; (3) train--inference distribution shift from bidirectional local-window training versus causal streaming KV-cache inference; and (4) temporal Video-RoPE out-of-distribution dephasing across long loop revisits ($|t_2 - t_1| \gg T_{\text{train}}$).
+
+For every gap we prove both a negative refutation theorem and a constructive architectural resolution theorem in Lean~4 with zero \texttt{sorry}s and zero custom axioms (\textbf{40 machine-checked theorems} across five Lean~4.36 module libraries). Across real differentiable JAX Q/K/V, rotary embedding, and \texttt{jax.grad} micro-benchmarks, our resolutions cut KV-cache footprint by \textbf{3.97$\times$} at $T=10{,}000$ (3{,}750\,MB $\to$ 944\,MB FP16), eliminate up to \textbf{400$\times$} MSE translation gradient amplification at $s=0.05\,\text{m}$, reduce train--inference attention output shift from \textbf{139.4\%} (47.4\% leaked future attention mass) to \textbf{0.000\%}, and maintain \textbf{0.9658} loop-closure softmax weight at $|t_2 - t_1|=9{,}000$ where temporal Video-RoPE collapses \textbf{27$\times$} to \textbf{0.0355}. In 128-corner Red-Team ablations, the composed architecture reduces counterexamples from \textbf{128/128} to \textbf{0/128} (worst-case ATE \textbf{0.3215\,m}, 20{,}864 KV tokens), while our neuro-symbolic MAP-Elites gym autonomously discovers a 2-state Lyapunov-certified compliant morphology cutting Cost of Transport by \textbf{26\%} (0.0323) with zero friction violations across 768 adversarial rollouts.
+
+\smallskip
+\textbf{Keywords:} Formal Verification $\cdot$ Lean~4 $\cdot$ Streaming 3D Reconstruction $\cdot$ Rotary Embeddings $\cdot$ Verified Robotics Co-Design
+\end{quote}
+
+\section{Introduction}
+Feed-forward 3D foundation models~\cite{wang2024dust3r,wang2025vggt} replace classical visual SLAM pipelines with transformer attention over cached image and trajectory tokens. The Geometric Context Transformer (GCT, released as \texttt{Robbyant/lingbot-map})~\cite{chen2026lingbotmap} introduces Geometric Context Attention (GCA), combining $n$ dense anchor frames, a local sliding window of $k$ dense frames ($M$ tokens each), and $c=6$ compact trajectory tokens appended per historical frame $t$, yielding active KV-cache size $(n+k)M + 6t$.
+
+While compact trajectory tokens drastically reduce growth relative to dense all-to-all attention, deploying GCT inside autonomous mobile robots exposes four coupled failure regimes: (1) $O(t)$ per-frame KV growth and $\Omega(T^2)$ cumulative attention compute requiring windowed resets and classical $\mathrm{Sim}(3)$ stitching on long sequences (GCT Appendix~A.1~\cite{chen2026lingbotmap}); (2) unbounded $1/s$ gradient amplification when initializing facing a close wall before entering an open courtyard (GCT Sec.~3.2); (3) bidirectional-versus-causal train--inference attention shift inside the local window $k$ (GCT Fig.~2d vs.\ Sec.~3.4); and (4) temporal Video-RoPE~\cite{su2024roformer} dephasing on long loop revisits ($|t_2 - t_1| = 9{,}000 \gg T_{\text{train}} = 320$, GCT Sec.~4.1 \& Appendix~B.5).
+
+Moreover, in closed-loop robotics, perception and body morphology are bidirectionally coupled~\cite{mcgeer1990passive,dean2020mrcbf,dawson2023survey}: physical sway and gait velocity induce the camera parallax baseline $b/Z$, while pose estimation drift feeds directly into active state-feedback torques where high proportional gains can saturate actuators or trigger ground slip. Building on Lean~4~\cite{demoura2021lean4,mathlib2020lean}, agentic physical formalization~\cite{marom2026formalgen,george2026torchlean}, MAP-Elites~\cite{mouret2015mapelites}, and JAX~\cite{bradbury2018jax}, we make four contributions:
+\begin{enumerate}
+  \item \textbf{Machine-Checked Formal Audit \& Source Corroboration:} 40 zero-\texttt{sorry} Lean~4.36 theorems proving all four GCT flaws and their constructive architectural resolutions, corroborated directly against \texttt{Robbyant/lingbot-map}.
+  \item \textbf{Closed-Loop Perception-to-Control Theory:} Formal drift torque-perturbation bounds, actuator headroom preservation theorems, sway-driven parallax positivity, and an autonomously discovered 2-state inertial Lyapunov dissipation proof.
+  \item \textbf{Real JAX Tensor Micro-Benchmarks \& GPU Audit Harness:} Direct Q/K/V attention, rotary embedding, and \texttt{jax.grad} measurements (\code{benchmark_gct_attention.py}), alongside a CUDA audit harness (\code{scripts/audit_lingbot_gpu.py}) for the published PyTorch modules.
+  \item \textbf{High-Throughput Neuro-Symbolic Gym:} Warm \texttt{lean --server} LSP workers ($\sim$260\,ms), warm JAX pools (6--114\,ms), authoritative Lean-to-JAX parameter reconciliation, Red-Team counterexample search, MAP-Elites diversity steering, and rollback-safe macro-axiom promotion.
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Streaming 3D Transformers \& Geometric Positional Encodings.}
+DUSt3R~\cite{wang2024dust3r}, VGGT~\cite{wang2025vggt}, and GCT~\cite{chen2026lingbotmap} advance feed-forward 3D reconstruction via multi-frame transformer attention. Because 1D rotary embeddings~\cite{su2024roformer} degrade under length extrapolation, RayRoPE~\cite{wu2026rayrope} (projective ray coordinates) and WorldRoPE~\cite{kim2026worldrope} (probabilistic world-centric rotary embeddings) introduce geometric multi-view encodings. We complement these architectures with machine-checked Lean~4 refutations and constructive resolutions of GCT's four scaling assumptions.
+
+\textbf{Lean~4 Formal Verification for ML and Physical Design.}
+Lean~4~\cite{demoura2021lean4} and Mathlib~\cite{mathlib2020lean} enable real-valued analysis alongside programmable metaprogramming. FormalGen~\cite{marom2026formalgen} introduced agentic Lean~4 formalization of physical laws via category-theoretic composition validated by FEM simulation, and TorchLean~\cite{george2026torchlean} formalizes neural networks and Control Lyapunov Certificates in Lean~4 to eliminate the semantic gap between proof and execution. We extend this paradigm to adversarial architectural auditing paired with authoritative Lean-to-JAX parameter extraction and MAP-Elites~\cite{mouret2015mapelites} Quality-Diversity search.
+
+\textbf{Perception-Aware Certified Control \& Morphology Co-Design.}
+Measurement-Robust Control Barrier Functions (MR-CBFs)~\cite{dean2020mrcbf} bound tolerable perception uncertainty in safety-critical control, while neural certificate surveys~\cite{dawson2023survey} unify learned Lyapunov and barrier verification. Passive-dynamic robotics~\cite{mcgeer1990passive} demonstrates that mechanical compliance slashes Cost of Transport; our unified \texttt{coupled} track proves that passive elastic tendons simultaneously attenuate perception-drift amplification.
+
+\section{Formal Audit of GCT and Code Corroboration}
+All audit and resolution theorems compile under Lean~4.36's \texttt{module} system with zero warnings and zero \texttt{sorry}s (\code{GCTAxioms.lean}, \code{Axioms/GCTAudit.lean}). Direct inspection of the published \texttt{Robbyant/lingbot-map} repository confirms each modeled mechanism in production code (Table~\ref{tab:corrob}).
+
+\begin{table}[h]
+\centering
+\caption{One-to-one mapping between Lean~4 audit/resolution theorems (\code{Axioms/GCTAudit.lean}) and published \texttt{Robbyant/lingbot-map} source paths.}
+\label{tab:corrob}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\rowcolors{2}{black!3}{white}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{5.0cm}}
+\toprule
+\rowcolor{white}
+\textbf{Gap} & \textbf{Refutation (\code{GCTAudit})} & \textbf{Resolution (\code{GCTAudit})} & \textbf{\texttt{Robbyant/lingbot-map} Source} \\
+\midrule
+\textbf{Bug~1}\newline KV / FLOPs &
+  Linear $O(t)$ KV, $\Omega(T^2)$ cumulative cost\newline
+  \thmid{gca_unbounded_per_frame_tokens}\newline
+  \thmid{bug1_quadratic_cumulative_flops} &
+  Constant $O(1)$ ring-bank cap\newline
+  \thmid{fix1_constant_bounded_kv}\newline
+  \thmid{cappedKVTokens_t_independent} &
+  \thmid{AggregatorStream}: 6 tokens/frame (\thmid{kv_cache_cross_frame_special}); windowed KV resets \& $\mathrm{Sim}(3)$ stitching in \thmid{GCTStream} \\
+\textbf{Bug~2}\newline Scale Expl. &
+  Unbounded $1/s$ gradient blow-up\newline
+  \thmid{scale_gradient_amplification}\newline
+  \thmid{bug2_unbounded_translation_gradient_explosion} &
+  Floored anchor scale ($s_{\text{eff}}\ge s_{\text{floor}}$)\newline
+  \thmid{fix2_floored_scale_bounds_loss}\newline
+  \thmid{flooredScale_ge_one} &
+  \thmid{GCTStream}: Phase-1 scale frames (\thmid{num_frame_for_scale=8}) \& pairwise chunk scale alignment (\thmid{_pairwise_alignment}) \\
+\textbf{Bug~3}\newline Mask Shift &
+  Bidirectional train vs.\ causal stream\newline
+  \thmid{bug3_train_inference_leakage_gap} &
+  Exact shared causal mask parity\newline
+  \thmid{fix3_causal_mask_parity} &
+  \thmid{WanRotaryPosEmbed} causal vs.\ non-causal slicing; \thmid{GCTStream.forward} (\thmid{causal_inference=True}) \\
+\textbf{Bug~4}\newline RoPE OOB &
+  Monotonic temporal RoPE OOB\newline
+  \thmid{bug4_temporal_rope_loop_oob} &
+  Time-invariant Spatial-Grid RoPE\newline
+  \thmid{fix4_spatial_grid_rope_time_invariant} &
+  \thmid{AggregatorStream._process_causal_stream} passing monotonic \thmid{total_frames_processed} into \thmid{WanRotaryPosEmbed} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{theorem}[Bug~1: Quadratic Cumulative Cost vs.\ $O(1)$ Ring Bank]
+In \code{GCTAudit.bug1_quadratic_cumulative_flops}, whenever $s.\text{c\_compact}=6$,
+\[
+  \mathrm{cumulativeAttentionCost}(s, T) \ge 3T^2 \quad \forall T \in \mathbb{N},
+  \qquad\text{and}\qquad
+  \forall C \in \mathbb{N},\; \exists t \in \mathbb{N},\; \mathrm{activeKVTokens}(t) > C.
+\]
+Conversely (\code{fix1_constant_bounded_kv}), capping retained compact storage at $B_{\text{cap}}$ guarantees for all $t \in \mathbb{N}$ that
+\[
+  \mathrm{boundedRingBankKV}(s, B_{\text{cap}}) \le (n+k)M + B_{\text{cap}}.
+\]
+\end{theorem}
+
+\begin{theorem}[Bug~2: Unbounded Scale Amplification vs.\ Floored Normalization]
+In \code{GCTAudit.bug2_unbounded_translation_gradient_explosion}, for every $\text{err}>0$ and arbitrary threshold $M\in\mathbb{R}$, there exists a valid \code{AnchorScale} $a$ such that $\text{err}/a.s_{\text{val}} > M$. Conversely (\code{fix2_floored_scale_bounds_loss}), flooring $s_{\text{eff}}=\max(s_{\text{floor}}, a.s_{\text{val}})$ with $s_{\text{floor}}>0$ guarantees $\text{err}/s_{\text{eff}} \le \text{err}/s_{\text{floor}}$ (and $\le \text{err}$ for $s_{\text{floor}}=1$).
+\end{theorem}
+
+\begin{theorem}[Bug~3: Bidirectional Window Leakage vs.\ Causal Parity]
+In \code{GCTAudit.bug3_train_inference_leakage_gap}, for every window size $k\ge 2$ and query frame $q\in\mathbb{N}$, there exists $j=q+1$ visible under bidirectional local-window attention yet invisible under causal streaming attention. Shared causal masking (\code{fix3_causal_mask_parity}) enforces exact train--inference visibility parity and $j\le q$.
+\end{theorem}
+
+\begin{theorem}[Bug~4: Temporal Loop OOB vs.\ Spatial-Grid Invariance]
+In \code{GCTAudit.bug4_temporal_rope_loop_oob}, for any training horizon $T_{\text{train}}$ and observation frame $t_1$, the revisit frame $t_2 = t_1 + T_{\text{train}} + 1$ strictly exceeds trained temporal RoPE support, whereas Spatial-Grid RoPE (\code{fix4_spatial_grid_rope_time_invariant}) satisfies $\mathrm{spatialCellKey}(c_x, c_y, t_1) = \mathrm{spatialCellKey}(c_x, c_y, t_2)$ for all $t_1, t_2 \in \mathbb{N}$.
+\end{theorem}
+
+\section{Closed-Loop Perception-to-Control Coupling}
+In \code{Axioms/CoDesign.lean} and \code{Axioms/Coupled.lean}, we formalize rigid-body links, parallel elastic tendons, actuator torque--speed envelopes, and Coulomb friction cones coupled to GCT perception error:
+\begin{proposition}[Drift Torque Bound, Actuator Headroom \& Sway Parallax]
+Under perceived angle $\hat{q} = q + e_{\text{pose}}$ with $|e_{\text{pose}}|\le\varepsilon$ and $k_p\ge 0$, active feedback torque perturbation satisfies $|\tau_{\text{fb}}(\hat{q},\dot{q}) - \tau_{\text{fb}}(q,\dot{q})| \le k_p\varepsilon$ (\code{feedback_perturbation_bound}). If nominal torque reserves margin $|\tau_{\text{nom}}| + k_p\varepsilon \le \tau_{\max}(1 - |\dot{q}|/\omega_{\max})$, closed-loop torque strictly remains within the actuator envelope (\code{actuator_headroom_preserves_envelope}). Nonzero physical sway velocity induces strictly positive parallax $b/Z > 0$ (\code{coupled_parallax_positive}), while passive tendon torque $\tau_{\text{pas}} = -k_t(q - q_0) - c_t \dot{q}$ remains mechanically immune to pose drift.
+\end{proposition}
+
+\section{Neuro-Symbolic Architecture, Threat Model \& TCB}
+
+\begin{figure}[h]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={rectangle, draw, rounded corners=2.5pt, align=center, font=\footnotesize, minimum height=1.15cm, inner sep=6pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  \node[box] (prop) {Tiered Proposer\\80\% Flash / 20\% Pro\\+ Diversity + Discovered};
+  \node[box, right=0.55cm of prop] (audit) {Gate~1: Audit\\SHA-256 Axioms\\+ \code{lean_extract}};
+  \node[box, right=0.55cm of audit] (jax) {Gate~2a: Warm JAX\\Pre-Screen (6--114\,ms)\\Red-Team / Coupled};
+  \node[box, right=0.9cm of jax] (lean) {Gate~2b: Warm LSP\\\texttt{lean --server} (260\,ms)\\+ $\le 4\times$ Flash Repair};
+  \node[box, right=1.0cm of lean] (arch) {MAP-Elites (WAL)\\$\to$ \code{promote.py}\\$\to$ \code{Discovered.lean}};
+
+  \draw[arr] (prop) -- (audit);
+  \draw[arr] (audit) -- (jax);
+  \draw[arr] (jax) -- node[above, font=\scriptsize]{Pass} (lean);
+  \draw[arr] (lean) -- node[above, font=\scriptsize]{0 \texttt{sorry}} (arch);
+\end{tikzpicture}%
+}
+\caption{Hard-gated neuro-symbolic discovery pipeline combining warm JAX pre-screening, warm \texttt{lean --server} LSP kernel verification, authoritative parameter reconciliation, and rollback-safe promotion.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Trusted Computing Base \& Anti-Cheat Gates.}
+The soundness TCB consists strictly of (1) the Lean~4.36 kernel, (2) read-only axiom libraries (\code{GCTAxioms.lean}, \code{Axioms/CoDesign.lean}, \code{Axioms/Coupled.lean}, verified via SHA-256 on every step), and (3) \code{lean_extract.py}. Static auditing strips nested block comments and rejects \texttt{sorry}, \texttt{admit}, custom \texttt{axiom}, \texttt{native\_decide}, \texttt{unsafe}, \texttt{implemented\_by}, and \texttt{extern}. Authoritative parameter reconciliation overrides any conflicting \texttt{sim\_config} values with the Lean-declared constants, preventing agents from proving one parameter tuple and simulating another.
+
+\section{Experimental Evaluation}
+All tables below are reproducibly exported via \texttt{uv run python} \code{paper_report.py} and \texttt{uv run python} \code{benchmark_gct_attention.py}.
+
+\subsection{Real JAX Q/K/V, RoPE \& \texttt{jax.grad} Micro-Benchmarks}
+
+\begin{table}[h]
+\centering
+\caption{Bug~1 (KV-Cache Scaling, $L=24, H=8, d_h=64, M=500, n=8, k=32$) and Bug~2 (Exact \texttt{jax.grad} Translation Loss Gradient Norms, $\|\Delta t\|_2=1.0\,\text{m}, s_{\text{floor}}=1.0$).}
+\label{tab:bug12}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{0.485\linewidth}{!}{%
+\begin{tabular}{rrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{Bug 1: KV-Cache Scaling}} \\
+\midrule
+$T$ & GCA KV & Capped & GCA MB & Red. \\
+\midrule
+320 & 21,920 & 20,144 & 1,027.5 & 1.09$\times$ \\
+1,000 & 26,000 & 20,144 & 1,218.8 & 1.29$\times$ \\
+3,000 & 38,000 & 20,144 & 1,781.3 & 1.89$\times$ \\
+10,000 & 80,000 & 20,144 & 3,750.0 & \textbf{3.97$\times$} \\
+\bottomrule
+\end{tabular}%
+}%
+\hfill%
+\resizebox{0.485\linewidth}{!}{%
+\begin{tabular}{rrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{Bug 2: Exact \texttt{jax.grad} Norms}} \\
+\midrule
+$s$ & GCT L2 & Floor L2 & GCT MSE & Amp. \\
+\midrule
+0.05 & 20.00 & 1.00 & 400.00 & \textbf{400.0$\times$} \\
+0.10 & 10.00 & 1.00 & 100.00 & 100.0$\times$ \\
+0.25 & 4.00 & 1.00 & 16.00 & 16.0$\times$ \\
+1.00 & 1.00 & 1.00 & 1.00 & 1.0$\times$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\textbf{Bug~3 (Multi-Head Bidirectional vs.\ Causal Shift, $k=32$).}
+On real 8-head $d_h=64$ attention tensors, bidirectional training leaks \textbf{47.40\%} of attention mass onto future tokens, inducing a \textbf{139.41\%} relative L2 output shift and \textbf{0.9973\,nats} KL divergence versus causal streaming inference---reduced to \textbf{0.000000} shift and \textbf{0.000000} leaked mass under shared causal masking.
+
+\begin{table}[h]
+\centering
+\caption{Bug~4: Real Rotary Positional Embedding revisit collapse ($d_h=64$, 63 distractors, 15\% viewpoint noise) alongside the 128-corner GCT Red-Team ablation matrix.}
+\label{tab:bug4ablation}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{minipage}[t]{0.485\linewidth}
+\vspace{0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{rrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{Bug 4: Real RoPE Loop Revisit}} \\
+\midrule
+$|t_2-t_1|$ & Temp.\ Cos & Spat.\ Cos & Temp.\ Attn & Spat.\ Attn \\
+\midrule
+0 & 0.9888 & 0.9888 & 0.9621 & 0.9658 \\
+50 & 0.5602 & 0.9888 & 0.4551 & 0.9658 \\
+320 & 0.3584 & 0.9888 & 0.1426 & 0.9658 \\
+1,000 & 0.2082 & 0.9888 & 0.0476 & 0.9658 \\
+3,000 & 0.0182 & 0.9888 & 0.0108 & 0.9658 \\
+9,000 & 0.1698 & \textbf{0.9888} & 0.0355 & \textbf{0.9658} \\
+\bottomrule
+\end{tabular}%
+}
+\end{minipage}%
+\hfill%
+\begin{minipage}[t]{0.485\linewidth}
+\vspace{0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{128-Corner Red-Team Ablations}} \\
+\midrule
+Configuration & ATE (m) & KV & CEX & Score \\
+\midrule
+\texttt{baseline\_gct} & 211,293.55 & 120,000 & 128/128 & 0.00 \\
+\texttt{only\_bounded} & 160,652.94 & 20,864 & 128/128 & 0.00 \\
+\texttt{no\_anchor\_ref.} & 13.62 & 20,864 & 104/128 & 0.00 \\
+\texttt{no\_spatial\_rope} & 119.92 & 20,864 & 128/128 & 0.00 \\
+\texttt{no\_min\_parallax} & 1.0753 & 20,864 & 0/128 & 7.16 \\
+\texttt{no\_causal\_align} & 0.3558 & 20,864 & 0/128 & 18.46 \\
+\textbf{\texttt{full\_verified\_fix}} & \textbf{0.3215} & \textbf{20,864} & \textbf{0/128} & \textbf{19.96} \\
+\bottomrule
+\end{tabular}%
+}
+\end{minipage}
+\end{table}
+
+\subsection{Autonomous Discovery Case Studies \& Verification Systems Scaling}
+Across live multi-agent Marin sweeps (Table~\ref{tab:scaling}), the gym populated verified elites across all three tracks:
+\begin{itemize}
+  \item \textbf{GCT Ring-Bank Compression} (\code{Discovered.HighCompactTight}): Evolved \code{k_window=32}, \code{compact_bank_cap=144}, \code{anchor_refresh_ratio=0.375}, \code{spatial_grid_cell_m=0.5}, and \code{min_parallax_ratio=0.01}, cutting KV memory by \textbf{43\%} versus baseline (20{,}864 vs.\ 36{,}384), achieving ATE \textbf{0.3215\,m} and \textbf{0/128} Red-Team counterexamples (score 19.9629).
+  \item \textbf{Slip Bracketing \& 2-State Lyapunov Discovery} (\code{Discovered.CodesignUltraMediumCompliant}): Reading \texttt{low\_friction} ($\mu=0.45$) slip failures from \code{ledger.jsonl}, the Proposer bracketed contact violations from $157 \to 45 \to 23 \to 1 \to 0$ (score 50.0067). Under empty-niche diversity steering, Step~261 jumped to a medium-scale link (\code{mass=2.0}, \code{length=0.6}, \code{inertia=0.35}, \code{k_t=2.0}, \code{c_t=0.325}, \code{kp=13.5}, \code{kd=3.5}), cutting worst-case Cost of Transport by \textbf{26\%} (0.0323) while formally proving heavy-payload stiffness margin ($15.5 > 14.715$), 2-state mechanical energy dissipation $\dot{V}=-(c_t+k_d)\dot{e}^2\le 0$, and nonzero-state actuator feasibility.
+  \item \textbf{Unified Coupled Track} (\code{coupled:safe:ultra:compact}): Achieved \textbf{16{,}768} KV tokens (0.17\,GFLOPs), ATE 0.3341\,m, CoT 0.0371, recovery 94.5\%, and zero friction violations (score 77.8133).
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\caption{Measured verification and discovery throughput before vs.\ after warm LSP/JAX pools, 12-worker async concurrency, 80/20 Flash/Pro scheduling, and JAX pre-screening.}
+\label{tab:scaling}
+\footnotesize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Subsystem / Sweep} & \textbf{Cold Baseline} & \textbf{Optimized Stack} & \textbf{Speedup} \\
+\midrule
+Lean~4 kernel check (\code{Candidate.lean}) & 4.0--8.0\,s (\texttt{lake env lean}) & \textbf{0.26\,s} (\texttt{lean --server} LSP) & \textbf{15--30$\times$} \\
+JAX GCT 128-corner Red-Team & $\sim$3.5\,s (cold subprocess) & \textbf{0.114\,s} (warm pool) & \textbf{$\sim$30$\times$} \\
+JAX Co-Design 768-rollout suite & $\sim$3.5\,s (cold subprocess) & \textbf{0.006\,s} (warm pool) & \textbf{$\sim$500$\times$} \\
+25-step GCT Red-Team sweep & $\sim$33\,min (4w, 10 timeouts) & \textbf{3m\,58s} (12w, 0 errors, 25/25 verified) & \textbf{8.3$\times$} \\
+25-step Co-Design sweep & $\sim$12.5\,min (4w) & \textbf{2m\,22s} (12w, 0 errors, 10/12 pre-screened) & \textbf{5.3$\times$} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Discussion, Limitations, and Future Work}
+\textbf{Correctness as a Performance Enabler.}
+Rather than imposing a safety tax, proving structural invariants in Lean~4 directly unlocks compute, memory, and energy gains. First, proving an unconditional $O(1)$ KV-cache upper bound $(n+k)M + B_{\text{cap}}$ (Bug~1) not only cuts memory by 3.97$\times$ at $T=10{,}000$, but guarantees static tensor shapes suitable for XLA, TensorRT, and CUDA-Graph compilation while eliminating the window-reset and CPU $\mathrm{Sim}(3)$ stitching stalls in \code{GCTStream.inference_windowed}. Second, enforcing shared causal masking (Bug~3) enables native triangular FlashAttention (\code{is_causal=True}) during training, skipping roughly half of local-window attention FLOPs while removing the 139.4\% train--inference shift. Third, bounding near-wall scale amplification by $1/s_{\text{floor}}$ (Bug~2) prevents 400$\times$ gradient spikes without aggressive clipping. Finally, in closed-loop robotics, machine-checked actuator headroom and 2-state Lyapunov certificates replace over-conservative heuristic safety padding, allowing MAP-Elites to offload active motor effort onto passive tendons (26\% lower Cost of Transport, 0/768 slip violations) and compress coupled KV storage by 54\% (16{,}768 tokens, 0.17\,GFLOPs).
+
+\textbf{Limitations \& Phase-2 Work.}
+Our formal theorems and JAX micro-benchmarks certify architectural scaling, tensor attention/RoPE behavior, and closed-loop control dynamics; full RGB fine-tuning and evaluation of patched 1B-parameter \texttt{Robbyant/lingbot-map} checkpoints on ScanNet/TUM-RGBD (using \code{scripts/audit_lingbot_gpu.py} on CUDA GPUs) and extending Co-Design from a planar stance leg to multi-link hybrid-impact legged robots are our primary Phase-2 directions.
+
+\section*{Acknowledgments}
+We thank the \textbf{Marin} team (\url{https://marin.io}) for providing free serverless inference via \code{fabric.marin.io} (\code{kimi-k3.1-pro-abliterated} and \code{deepseek-v4.1-flash-1017}), which powered the multi-agent architectural proposal and Lean~4 proof-repair sweeps in this project.
+
+\section*{References}
+\vspace{-0.6em}
+{\footnotesize
+\renewcommand{\section}[2]{}%
+\let\oldthebibliography\thebibliography
+\renewcommand{\thebibliography}[1]{%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{1.5pt}%
+  \setlength{\parskip}{0pt}%
+}%
+\begin{multicols}{2}
+\sloppy
+\bibliographystyle{plain}
+\bibliography{references}
+\end{multicols}
+}
+
+\end{document}
