@@ -2,6 +2,7 @@ module
 
 public import GCTAxioms
 public import Axioms.CoDesign
+public import Axioms.Coupled
 
 /-!
 # Discovered Macro-Axioms
@@ -300,5 +301,298 @@ theorem candidate_nonzero_perturbation_within_envelope :
     kp, kd, k_t, c_t, q0, tau_max, omega_max]
 
 end Discovered.CodesignUltraMediumCompliant
+
+end
+
+@[expose] public section
+
+-- Promoted from niche coupled:safe:ultra:compact (step 274, score=77.81): Crossover/Substitute mutation from the verified coupled:safe:ultra:compact parent toward coupled:tight:ultra:compact: retain the compliant Co-Design tendon/PD morphology and actuator/contact envelope (mass=1.5, length=0.5, inertia=0.2, k_t=3.0, c_t=0.275, q0=0.0, tau_max=18.0, omega_max=12.0, mu=0.8, kp=8.0, kd=2.375, energy_shaping_gain=0.5), while tightening the GCT bounded-memory tier to a 24-frame causal dense window and a 128-token spatially deduplicated compact bank, with 0.375 anchor refresh, 0.4 m spatial RoPE cells, and a 0.012 parallax gate. The falsifiable prediction is transition-independent bounded compact KV storage of the form (n_anchor + k_window) * m_tokens + compact_bank_cap, positive scale floor, positive effective stiffness/damping and gravity-load margin k_t + kp > 1.25 * mass * 9.81 * length, passive tendon torque cancellation at equilibrium, rest actuator feasibility, zero-contact friction-cone membership, bounded pose-drift torque perturbation at most kp*eps, and actuator-headroom preservation of the torque-speed envelope. Long-loop ATE, recovery, compact-cache retention, and contact transients remain JAX falsification targets.
+namespace Discovered.CoupledSafeUltraCompact
+
+open GCTRobotics
+open CoDesign
+open Coupled
+
+def k_window : ℕ := 24
+def compact_bank_cap : ℕ := 128
+def anchor_refresh_ratio : ℝ := 0.375
+def spatial_grid_cell_m : ℝ := 0.4
+def min_parallax_ratio : ℝ := 0.012
+def causal_window_align : Bool := true
+def use_spatial_rope : Bool := true
+def use_anchor_refresh : Bool := true
+def min_parallax_ctrl : Bool := true
+def bounded_memory : Bool := true
+
+def mass : ℝ := 1.5
+def length : ℝ := 0.5
+def inertia : ℝ := 0.2
+def k_t : ℝ := 3.0
+def c_t : ℝ := 0.275
+def q0 : ℝ := 0.0
+def tau_max : ℝ := 18.0
+def omega_max : ℝ := 12.0
+def mu : ℝ := 0.8
+def kp : ℝ := 8.0
+def kd : ℝ := 2.375
+def energy_shaping_gain : ℝ := 0.5
+
+def candidateLink : RigidBodyLink where
+  inertia := inertia
+  length := length
+  mass := mass
+  h_inertia := by norm_num [inertia]
+  h_length := by norm_num [length]
+  h_mass := by norm_num [mass]
+
+def candidateTendon : ElasticTendon where
+  k_t := k_t
+  c_t := c_t
+  q0 := q0
+  h_k := by norm_num [k_t]
+  h_c := by norm_num [c_t]
+
+def candidateActuator : ActuatorEnvelope where
+  tau_max := tau_max
+  omega_max := omega_max
+  h_tau := by norm_num [tau_max]
+  h_omega := by norm_num [omega_max]
+
+def candidateZeroContact : ContactForce where
+  f_n := 0
+  f_t := 0
+  mu := mu
+  h_mu := by norm_num [mu]
+
+def cappedKVTokens (s : GCAState) : ℕ :=
+  (s.n_anchor + k_window) * s.m_tokens + compact_bank_cap
+
+theorem cappedKVTokens_step (s : GCAState) :
+    cappedKVTokens ({ s with t_step := s.t_step + 1 }) = cappedKVTokens s := by
+  rfl
+
+theorem cappedKVTokens_t_independent (s : GCAState) (t : ℕ) :
+    cappedKVTokens ({ s with t_step := t }) = cappedKVTokens s := by
+  rfl
+
+def flooredScale (s_val : ℝ) : ℝ := max 1 s_val
+
+theorem flooredScale_ge_one (s_val : ℝ) : 1 ≤ flooredScale s_val := by
+  unfold flooredScale
+  exact le_max_left 1 s_val
+
+theorem flooredScale_pos (s_val : ℝ) : 0 < flooredScale s_val := by
+  have h : (1 : ℝ) ≤ flooredScale s_val := flooredScale_ge_one s_val
+  linarith
+
+theorem k_window_pos : 0 < k_window := by
+  decide
+
+theorem compact_bank_cap_pos : 0 < compact_bank_cap := by
+  decide
+
+theorem min_parallax_ratio_pos : 0 < min_parallax_ratio := by
+  norm_num [min_parallax_ratio]
+
+theorem spatial_grid_cell_m_pos : 0 < spatial_grid_cell_m := by
+  norm_num [spatial_grid_cell_m]
+
+theorem anchor_refresh_ratio_mem : 0 ≤ anchor_refresh_ratio ∧ anchor_refresh_ratio ≤ 1 := by
+  norm_num [anchor_refresh_ratio]
+
+theorem effective_stiffness_positive : 0 < k_t + kp := by
+  norm_num [k_t, kp]
+
+theorem effective_damping_positive : 0 < c_t + kd := by
+  norm_num [c_t, kd]
+
+theorem gravity_stiffness_margin : 1.25 * mass * 9.81 * length < k_t + kp := by
+  norm_num [mass, length, k_t, kp]
+
+theorem controller_gains_positive : 0 < kp ∧ 0 < kd ∧ 0 < energy_shaping_gain := by
+  norm_num [kp, kd, energy_shaping_gain]
+
+theorem candidate_passiveTorque_at_equilibrium :
+    passiveTorque candidateTendon candidateTendon.q0 0 = 0 := by
+  exact passiveTorque_at_equilibrium candidateTendon
+
+theorem candidate_actuator_feasible_at_rest :
+    withinActuatorEnvelope candidateActuator 0 0 := by
+  unfold withinActuatorEnvelope
+  simp only [abs_zero, zero_div, sub_zero, mul_one]
+  exact le_of_lt candidateActuator.h_tau
+
+theorem candidate_zero_contact_in_friction_cone :
+    inFrictionCone candidateZeroContact := by
+  constructor
+  · norm_num [candidateZeroContact]
+  · norm_num [candidateZeroContact]
+
+theorem pose_drift_torque_bound (q qdot pose_err eps : ℝ)
+    (h_err : |pose_err| ≤ eps) :
+    |feedbackTorque kp kd (perceivedAngle q pose_err) qdot - feedbackTorque kp kd q qdot| ≤ kp * eps := by
+  exact Coupled.feedback_perturbation_bound kp kd q qdot pose_err eps (by norm_num [kp]) h_err
+
+theorem actuator_headroom_preserves_envelope (tau_nom qdot pose_err eps : ℝ)
+    (h_err : |pose_err| ≤ eps)
+    (h_headroom : |tau_nom| + kp * eps ≤ candidateActuator.tau_max * (1 - |qdot| / candidateActuator.omega_max)) :
+    withinActuatorEnvelope candidateActuator (tau_nom - kp * pose_err) qdot := by
+  exact Coupled.actuator_headroom_preserves_envelope candidateActuator tau_nom kp qdot pose_err eps (by norm_num [kp]) h_err h_headroom
+
+theorem coupled_parallax_positive (r : RobotParallaxState)
+    (h_v : 0 < |r.v_lin|) :
+    0 < parallaxRatio r := by
+  exact Coupled.coupled_parallax_positive r h_v
+
+end Discovered.CoupledSafeUltraCompact
+
+end
+
+@[expose] public section
+
+-- Promoted from niche coupled:tight:ultra:compact (step 310, score=83.89): EXPLORE Add/Substitute mutation from coupled:safe:ultra:compact toward the unoccupied coupled:tight:ultra:bounded niche. Tighten the causal dense window from 24 to 16 frames, shrink the spatially deduplicated compact bank from 128 to 96 tokens, reduce the spatial RoPE cell to 0.35 m, and tighten the parallax gate to 0.015, while retaining anchor refresh 0.375, causal alignment, and bounded-memory streaming. Retain the verified compliant tendon/PD morphology but slightly increase passive and active damping: mass=1.5, length=0.5, inertia=0.2, k_t=3.0, c_t=0.3, q0=0.0, tau_max=18.0, omega_max=12.0, mu=0.8, kp=8.0, kd=2.5, energy_shaping_gain=0.5. The falsifiable prediction is tighter bounded KV storage of the form (n_anchor + k_window) * m_tokens + compact_bank_cap with no temporal growth, positive scale floor, effective stiffness/damping and gravity-load margin k_t+kp > 1.25*mass*9.81*length, passive tendon equilibrium cancellation, rest actuator feasibility, zero-contact friction-cone membership, bounded perception-drift torque perturbation at most kp*eps, and actuator-headroom preservation of the torque-speed envelope. Long-loop ATE, recovery, compact-cache retention, and contact transients remain JAX falsification targets.
+namespace Discovered.CoupledTightUltraCompact
+
+open GCTRobotics
+open CoDesign
+open Coupled
+
+def use_spatial_rope : Bool := true
+def use_anchor_refresh : Bool := true
+def min_parallax_ctrl : Bool := true
+def causal_window_align : Bool := true
+def bounded_memory : Bool := true
+
+def k_window : ℕ := 16
+def compact_bank_cap : ℕ := 96
+def anchor_refresh_ratio : ℝ := 0.375
+def spatial_grid_cell_m : ℝ := 0.35
+def min_parallax_ratio : ℝ := 0.015
+
+def mass : ℝ := 1.5
+def length : ℝ := 0.5
+def inertia : ℝ := 0.2
+def k_t : ℝ := 3.0
+def c_t : ℝ := 0.3
+def q0 : ℝ := 0.0
+def tau_max : ℝ := 18.0
+def omega_max : ℝ := 12.0
+def mu : ℝ := 0.8
+def kp : ℝ := 8.0
+def kd : ℝ := 2.5
+def energy_shaping_gain : ℝ := 0.5
+
+def candidateLink : RigidBodyLink where
+  inertia := inertia
+  length := length
+  mass := mass
+  h_inertia := by norm_num [inertia]
+  h_length := by norm_num [length]
+  h_mass := by norm_num [mass]
+
+def candidateTendon : ElasticTendon where
+  k_t := k_t
+  c_t := c_t
+  q0 := q0
+  h_k := by norm_num [k_t]
+  h_c := by norm_num [c_t]
+
+def candidateActuator : ActuatorEnvelope where
+  tau_max := tau_max
+  omega_max := omega_max
+  h_tau := by norm_num [tau_max]
+  h_omega := by norm_num [omega_max]
+
+def candidateZeroContact : ContactForce where
+  f_n := 0
+  f_t := 0
+  mu := mu
+  h_mu := by norm_num [mu]
+
+def cappedKVTokens (s : GCAState) : ℕ :=
+  (s.n_anchor + k_window) * s.m_tokens + compact_bank_cap
+
+theorem cappedKVTokens_step (s : GCAState) :
+    cappedKVTokens ({ s with t_step := s.t_step + 1 }) = cappedKVTokens s := by
+  rfl
+
+theorem cappedKVTokens_t_independent (s : GCAState) (t : ℕ) :
+    cappedKVTokens ({ s with t_step := t }) = cappedKVTokens s := by
+  rfl
+
+theorem bounded_kv_storage (s : GCAState) :
+    cappedKVTokens s = (s.n_anchor + k_window) * s.m_tokens + compact_bank_cap := by
+  rfl
+
+def flooredScale (s_val : ℝ) : ℝ := max 1 s_val
+
+theorem flooredScale_ge_one (s_val : ℝ) : 1 ≤ flooredScale s_val := by
+  unfold flooredScale
+  exact le_max_left 1 s_val
+
+theorem flooredScale_pos (s_val : ℝ) : 0 < flooredScale s_val := by
+  have h : (1 : ℝ) ≤ flooredScale s_val := flooredScale_ge_one s_val
+  linarith
+
+theorem k_window_pos : 0 < k_window := by
+  decide
+
+theorem compact_bank_cap_pos : 0 < compact_bank_cap := by
+  decide
+
+theorem min_parallax_ratio_pos : 0 < min_parallax_ratio := by
+  norm_num [min_parallax_ratio]
+
+theorem spatial_grid_cell_m_pos : 0 < spatial_grid_cell_m := by
+  norm_num [spatial_grid_cell_m]
+
+theorem anchor_refresh_ratio_mem : 0 ≤ anchor_refresh_ratio ∧ anchor_refresh_ratio ≤ 1 := by
+  norm_num [anchor_refresh_ratio]
+
+theorem effective_stiffness_positive : 0 < k_t + kp := by
+  norm_num [k_t, kp]
+
+theorem effective_damping_positive : 0 < c_t + kd := by
+  norm_num [c_t, kd]
+
+theorem gravity_stiffness_margin : 1.25 * mass * 9.81 * length < k_t + kp := by
+  norm_num [mass, length, k_t, kp]
+
+theorem controller_gains_positive : 0 < kp ∧ 0 < kd ∧ 0 < energy_shaping_gain := by
+  norm_num [kp, kd, energy_shaping_gain]
+
+theorem candidate_passiveTorque_at_equilibrium :
+    passiveTorque candidateTendon candidateTendon.q0 0 = 0 := by
+  exact passiveTorque_at_equilibrium candidateTendon
+
+theorem candidate_actuator_feasible_at_rest :
+    withinActuatorEnvelope candidateActuator 0 0 := by
+  unfold withinActuatorEnvelope
+  simp only [abs_zero, zero_div, sub_zero, mul_one]
+  exact le_of_lt candidateActuator.h_tau
+
+theorem candidate_zero_contact_in_friction_cone :
+    inFrictionCone candidateZeroContact := by
+  constructor
+  · norm_num [candidateZeroContact]
+  · norm_num [candidateZeroContact]
+
+theorem pose_drift_torque_bound (q qdot pose_err eps : ℝ)
+    (h_err : |pose_err| ≤ eps) :
+    |feedbackTorque kp kd (perceivedAngle q pose_err) qdot - feedbackTorque kp kd q qdot| ≤ kp * eps := by
+  exact Coupled.feedback_perturbation_bound kp kd q qdot pose_err eps (by norm_num [kp]) h_err
+
+theorem actuator_headroom_preserves_envelope (tau_nom qdot pose_err eps : ℝ)
+    (h_err : |pose_err| ≤ eps)
+    (h_headroom : |tau_nom| + kp * eps ≤ candidateActuator.tau_max * (1 - |qdot| / candidateActuator.omega_max)) :
+    withinActuatorEnvelope candidateActuator (tau_nom - kp * pose_err) qdot := by
+  exact Coupled.actuator_headroom_preserves_envelope candidateActuator tau_nom kp qdot pose_err eps (by norm_num [kp]) h_err h_headroom
+
+theorem coupled_parallax_positive (r : RobotParallaxState)
+    (h_v : 0 < |r.v_lin|) :
+    0 < parallaxRatio r := by
+  exact Coupled.coupled_parallax_positive r h_v
+
+end Discovered.CoupledTightUltraCompact
 
 end
