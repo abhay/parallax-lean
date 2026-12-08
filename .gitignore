@@ -1,0 +1,27 @@
+# Lean / Lake
+.lake/
+*.olean
+*.ilean
+*.trace
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Runtime state & archives
+archive.db
+archive.db-journal
+archive.db-wal
+archive.db-shm
+ledger.jsonl
+
+# Local workflow & session artifacts
+.env
+.env.*
+!.env.example
+.commit-msg
+HANDOFF.md
+.DS_Store
