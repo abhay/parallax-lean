@@ -14,7 +14,9 @@ import verify
 from archive import MAPElitesArchive
 from orchestrator import (
     CODESIGN_PROPOSER_SYSTEM_PROMPT,
+    COUPLED_PROPOSER_SYSTEM_PROMPT,
     OrchestratorConfig,
+    build_exploration_directive,
     extract_json_object,
     extract_lean_code,
     load_dotenv,
@@ -78,8 +80,10 @@ def _make_workspace(tmp_path: Path) -> Path:
     (tmp_path / "GCTAxioms.lean").write_text("namespace GCTRobotics\nend GCTRobotics\n")
     (tmp_path / "Axioms").mkdir()
     (tmp_path / "Axioms" / "CoDesign.lean").write_text("namespace CoDesign\nend CoDesign\n")
+    (tmp_path / "Axioms" / "Coupled.lean").write_text("namespace Coupled\nend Coupled\n")
     (tmp_path / "Candidate.lean").write_text("import GCTAxioms\n-- starter\n")
     (tmp_path / "CoDesignCandidate.lean").write_text("import Axioms.CoDesign\n-- starter\n")
+    (tmp_path / "CoupledCandidate.lean").write_text("import Axioms.Coupled\n-- starter\n")
     return tmp_path
 
 
@@ -374,6 +378,10 @@ def test_parse_args_and_jax_falsifier_track_routing(
     assert parsed.adversarial is True
     assert parsed.red_team is False
 
+    parsed_coupled = parse_args(["--track", "coupled", "--adversarial"])
+    assert parsed_coupled.track == "coupled"
+    assert parsed_coupled.adversarial is True
+
     with pytest.raises(SystemExit):
         parse_args(["--workers", "0"])
 
@@ -396,6 +404,9 @@ def test_parse_args_and_jax_falsifier_track_routing(
     verify.run_jax_falsifier(
         {"k_t": 10.0}, tmp_path, adversarial=True, track="codesign", red_team=True
     )
+    verify.run_jax_falsifier(
+        {"k_window": 16, "k_t": 10.0}, tmp_path, adversarial=True, track="coupled", red_team=True
+    )
 
     assert captured_cmds[0][1].endswith("falsify_gct.py")
     assert "--red-team" in captured_cmds[0]
@@ -406,6 +417,9 @@ def test_parse_args_and_jax_falsifier_track_routing(
     assert captured_cmds[2][1].endswith("falsify_codesign.py")
     assert "--adversarial" in captured_cmds[2]
     assert "--red-team" not in captured_cmds[2]
+    assert captured_cmds[3][1].endswith("falsify_coupled.py")
+    assert "--adversarial" in captured_cmds[3]
+    assert "--red-team" not in captured_cmds[3]
 
 
 def test_tiered_proposer_scheduling_and_jax_pre_screen_skips_lean(
@@ -551,3 +565,188 @@ def test_proposer_timeout_falls_back_to_flash_model(
     assert seen_models == ["kimi-k3.1-pro-abliterated", "deepseek-v4.1-flash-1017"]
     assert entry["status"] == "VERIFIED"
     assert entry["proposer_model"] == "deepseek-v4.1-flash-1017"
+
+
+def test_build_exploration_directive_switches_between_explore_and_exploit() -> None:
+    unoccupied = ["codesign:ultra:high:rigid", "codesign:efficient:medium:compliant"]
+
+    early_explore = build_exploration_directive(
+        step_id=2,
+        occupied_count=2,
+        unoccupied=unoccupied,
+        track="codesign",
+    )
+    assert "EXPLORE" in early_explore
+    assert "codesign:efficient:medium:compliant" in early_explore
+    assert "mass" in early_explore
+
+    periodic_explore = build_exploration_directive(
+        step_id=3,
+        occupied_count=5,
+        unoccupied=unoccupied,
+        track="coupled",
+    )
+    assert "EXPLORE" in periodic_explore
+    assert "codesign:ultra:high:rigid" in periodic_explore
+    assert "k_window" in periodic_explore and "k_t" in periodic_explore
+
+    exploit = build_exploration_directive(
+        step_id=4,
+        occupied_count=5,
+        unoccupied=unoccupied,
+        track="gct",
+    )
+    assert "EXPLOIT" in exploit
+    assert "codesign:ultra:high:rigid" not in exploit
+
+    saturated = build_exploration_directive(
+        step_id=3,
+        occupied_count=8,
+        unoccupied=[],
+        track="codesign",
+    )
+    assert "EXPLOIT" in saturated
+
+
+def test_step_iteration_feeds_discovered_axioms_and_routes_coupled_track(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    discovered_path = workspace / "Axioms" / "Discovered.lean"
+    discovered_path.write_text(
+        "import GCTAxioms\nnamespace Discovered\n\nend Discovered\n",
+        encoding="utf-8",
+    )
+
+    proposals = [
+        {
+            "hypothesis": "coupled baseline without promoted macros",
+            "lean_code": "import Axioms.Coupled\ntheorem ok1 : True := trivial\n",
+            "sim_config": {"use_spatial_rope": True, "bounded_memory": True, "k_t": 12.0},
+        },
+        {
+            "hypothesis": "coupled design composing promoted macros",
+            "lean_code": (
+                "import Axioms.Coupled\nimport Axioms.Discovered\ntheorem ok2 : True := trivial\n"
+            ),
+            "sim_config": {"use_spatial_rope": True, "bounded_memory": True, "k_t": 14.0},
+        },
+    ]
+    client = _FakeClient(proposals)
+
+    fake_lean_extract = types.ModuleType("lean_extract")
+    reconcile_tracks: list[str] = []
+
+    def _fake_reconcile(
+        lean_source: str,
+        proposed_config: dict[str, Any],
+        track: str = "gct",
+    ) -> tuple[dict[str, Any], list[str]]:
+        reconcile_tracks.append(track)
+        return dict(proposed_config), []
+
+    fake_lean_extract.reconcile_sim_config = _fake_reconcile  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lean_extract", fake_lean_extract)
+
+    monkeypatch.setattr(orchestrator, "run_lean_check", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(
+        orchestrator,
+        "run_jax_falsifier",
+        lambda sim_cfg, ws, **kw: {
+            "passed": True,
+            "score": 48.0,
+            "ate_meters": 0.35,
+            "max_kv_tokens": 34_000,
+            "flops_giga": 0.3,
+            "cost_of_transport": 0.15,
+            "recovery_rate": 0.97,
+            "max_torque_ratio": 0.70,
+            "friction_violations": 0,
+        },
+    )
+
+    cfg = OrchestratorConfig(
+        workspace=workspace,
+        provider="marin",
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        proposer_model="proposer",
+        prover_model="prover",
+        steps=1,
+        track="coupled",
+        use_warm_workers=False,
+    )
+    archive = MAPElitesArchive(workspace / "archive.db")
+
+    first = asyncio.run(
+        step_iteration(
+            step_id=1,
+            cfg=cfg,
+            client=client,  # type: ignore[arg-type]
+            archive=archive,
+            axiom_hashes={},
+        )
+    )
+    assert client.seen_messages[0][0]["content"] == COUPLED_PROPOSER_SYSTEM_PROMPT
+    assert "Axioms/Coupled.lean" in client.seen_messages[0][1]["content"]
+    assert "Promoted Macro-Axioms" not in client.seen_messages[0][1]["content"]
+    assert "Mode: EXPLORE" in client.seen_messages[0][1]["content"]
+    assert first["mode"] == "explore"
+    assert first["niche"] == "coupled:tight:ultra:compact"
+    assert "theorem ok1" in (workspace / "CoupledCandidate.lean").read_text(encoding="utf-8")
+
+    discovered_path.write_text(
+        "import GCTAxioms\nnamespace Discovered.HighCompactTight\ndef k_window : Nat := 32\n"
+        "end Discovered.HighCompactTight\n",
+        encoding="utf-8",
+    )
+    # Fill 4 niches so step_id=2 (not divisible by 3) switches to exploit mode.
+    for idx, (ate, cot, kv) in enumerate(
+        [
+            (0.4, 0.5, 34_000),
+            (0.8, 0.15, 34_000),
+            (0.8, 0.5, 50_000),
+        ],
+        start=2,
+    ):
+        archive.upsert(
+            step_id=idx,
+            hypothesis=f"seed-{idx}",
+            lean_code="import Axioms.Coupled",
+            sim_config={},
+            sim_result={
+                "passed": True,
+                "score": 20.0 + idx,
+                "ate_meters": ate,
+                "max_kv_tokens": kv,
+                "flops_giga": 0.3,
+                "cost_of_transport": cot,
+                "recovery_rate": 0.96 if ate < 0.5 else 0.91,
+                "max_torque_ratio": 0.75,
+                "friction_violations": 0,
+            },
+            track="coupled",
+        )
+
+    second = asyncio.run(
+        step_iteration(
+            step_id=2,
+            cfg=cfg,
+            client=client,  # type: ignore[arg-type]
+            archive=archive,
+            axiom_hashes={},
+        )
+    )
+    second_prompt = client.seen_messages[1][1]["content"]
+    assert "Promoted Macro-Axioms (Axioms/Discovered.lean" in second_prompt
+    assert "namespace Discovered.HighCompactTight" in second_prompt
+    assert "Mode: EXPLOIT" in second_prompt
+    assert second["mode"] == "exploit"
+
+    ledger_rows = [
+        json.loads(line)
+        for line in (workspace / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [row["mode"] for row in ledger_rows] == ["explore", "exploit"]
+    assert reconcile_tracks and all(t == "coupled" for t in reconcile_tracks)

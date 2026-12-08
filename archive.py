@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import sqlite3
@@ -16,6 +17,24 @@ MECHANISM_FLAGS: tuple[str, ...] = (
     "causal_window_align",
     "bounded_memory",
 )
+
+TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "gct": (
+        ("low", "medium", "high"),
+        ("compact", "bounded"),
+        ("tight", "nominal", "margin"),
+    ),
+    "codesign": (
+        ("ultra", "efficient"),
+        ("high", "medium"),
+        ("compliant", "rigid"),
+    ),
+    "coupled": (
+        ("tight", "safe"),
+        ("ultra", "efficient"),
+        ("compact", "bounded"),
+    ),
+}
 
 
 def compute_niche(
@@ -75,7 +94,35 @@ def compute_niche(
 
         return efficiency_tier, robustness_tier, compliance_tier
 
-    raise ValueError(f"Unsupported track {track!r}; expected 'gct' or 'codesign'.")
+    if track == "coupled":
+        ate = float(sim_result.get("ate_meters", float("inf")))
+        recovery_rate = float(sim_result.get("recovery_rate", 0.0))
+        if ate < 0.5 and recovery_rate >= 0.95:
+            safety_tier = "tight"
+        elif ate < 1.0 and recovery_rate >= 0.90:
+            safety_tier = "safe"
+        else:
+            safety_tier = "marginal"
+
+        cot = float(sim_result.get("cost_of_transport", float("inf")))
+        if cot < 0.2:
+            efficiency_tier = "ultra"
+        elif cot < 0.8:
+            efficiency_tier = "efficient"
+        else:
+            efficiency_tier = "heavy"
+
+        max_kv = int(sim_result.get("max_kv_tokens", 0))
+        if max_kv < 40_000:
+            memory_tier = "compact"
+        elif max_kv < 60_000:
+            memory_tier = "bounded"
+        else:
+            memory_tier = "unbounded"
+
+        return safety_tier, efficiency_tier, memory_tier
+
+    raise ValueError(f"Unsupported track {track!r}; expected 'gct', 'codesign', or 'coupled'.")
 
 
 def format_niche_key(dims: tuple[str, str, str], track: str = "gct") -> str:
@@ -239,6 +286,17 @@ class MAPElitesArchive:
                 ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def unoccupied_niches(self, track: str = "gct") -> list[str]:
+        """Return valid passing target niche keys for `track` not currently occupied."""
+        if track not in TARGET_NICHE_AXES:
+            raise ValueError(
+                f"Unsupported track {track!r}; expected one of {sorted(TARGET_NICHE_AXES)}."
+            )
+        occupied = {elite["niche_key"] for elite in self.all_elites(track=track)}
+        axes = TARGET_NICHE_AXES[track]
+        target_keys = [format_niche_key(dims, track=track) for dims in itertools.product(*axes)]
+        return [key for key in target_keys if key not in occupied]
+
     def sample_parents(
         self,
         k: int = 2,
@@ -267,6 +325,16 @@ class MAPElitesArchive:
                 lines.append(
                     f"- [{e['niche_key']}] score={e['score']} cot={cot} "
                     f"recovery={rec} torque_ratio={torque} "
+                    f"cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
+                )
+            elif e["track"] == "coupled":
+                sim = e["sim_result"]
+                cot = sim.get("cost_of_transport", "n/a")
+                rec = sim.get("recovery_rate", "n/a")
+                torque = sim.get("max_torque_ratio", "n/a")
+                lines.append(
+                    f"- [{e['niche_key']}] score={e['score']} ate={e['ate_meters']}m "
+                    f"kv={e['max_kv_tokens']} cot={cot} recovery={rec} torque_ratio={torque} "
                     f"cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
                 )
             else:

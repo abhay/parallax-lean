@@ -51,6 +51,13 @@ def _worker_main() -> None:
                     result = falsify_codesign.run_adversarial_suite(cfg)
                 else:
                     result = falsify_codesign.simulate_codesign_rollouts(cfg)
+            elif track == "coupled":
+                import falsify_coupled
+
+                if adversarial:
+                    result = falsify_coupled.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_coupled.simulate_coupled_rollouts(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

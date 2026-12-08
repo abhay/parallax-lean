@@ -35,6 +35,11 @@ CODESIGN_PARAM_SPECS: dict[str, str] = {
     "energy_shaping_gain": "float",
 }
 
+COUPLED_PARAM_SPECS: dict[str, str] = {
+    **GCT_PARAM_SPECS,
+    **CODESIGN_PARAM_SPECS,
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -223,6 +228,11 @@ def extract_codesign_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, CODESIGN_PARAM_SPECS)
 
 
+def extract_coupled_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete joint GCT + co-design parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, COUPLED_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -252,8 +262,10 @@ def reconcile_sim_config(
         lean_params = extract_gct_params(lean_source)
     elif normalized_track == "codesign":
         lean_params = extract_codesign_params(lean_source)
+    elif normalized_track == "coupled":
+        lean_params = extract_coupled_params(lean_source)
     else:
-        raise ValueError(f"Unsupported track {track!r}; expected 'gct' or 'codesign'.")
+        raise ValueError(f"Unsupported track {track!r}; expected 'gct', 'codesign', or 'coupled'.")
 
     effective_config = dict(proposed_config)
     mismatches: list[str] = []

@@ -19,6 +19,8 @@ IMMUTABLE_AXIOM_FILES: tuple[str, ...] = (
     "Axioms/CoDesign.lean",
 )
 
+OPTIONAL_IMMUTABLE_AXIOM_FILES: tuple[str, ...] = ("Axioms/Coupled.lean",)
+
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sorry", re.compile(r"\bsorry\b")),
     ("admit", re.compile(r"\badmit\b")),
@@ -111,6 +113,11 @@ def compute_axiom_hashes(
     for rel in axiom_files:
         path = workspace / rel
         hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if axiom_files is IMMUTABLE_AXIOM_FILES:
+        for rel in OPTIONAL_IMMUTABLE_AXIOM_FILES:
+            path = workspace / rel
+            if path.exists():
+                hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return hashes
 
 
@@ -184,6 +191,7 @@ def run_lean_check(
 TRACK_FALSIFIERS: dict[str, str] = {
     "gct": "falsify_gct.py",
     "codesign": "falsify_codesign.py",
+    "coupled": "falsify_coupled.py",
 }
 
 

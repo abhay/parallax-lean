@@ -16,7 +16,13 @@ from openai import APITimeoutError, AsyncOpenAI, BadRequestError
 
 from archive import MAPElitesArchive
 from providers import DEFAULT_PROVIDER, PROVIDERS, ProviderSpec
-from verify import audit_lean_source, compute_axiom_hashes, run_jax_falsifier, run_lean_check
+from verify import (
+    audit_lean_source,
+    compute_axiom_hashes,
+    run_jax_falsifier,
+    run_lean_check,
+    strip_lean_comments,
+)
 
 if TYPE_CHECKING:
     from jax_worker import JaxWorkerPool
@@ -58,12 +64,43 @@ CODESIGN_PROPOSER_SYSTEM_PROMPT = (
     "(`mass`, `length`, `inertia`, `k_t`, `c_t`, `q0`, `tau_max`, `omega_max`, `mu`, "
     "`kp`, `kd`, `energy_shaping_gain`) so the Lean proof is the source of truth "
     "reconciled into JAX simulation. "
+    "Proof bar: you MUST prove at least one coupled dynamic stability or stiffness/torque-margin "
+    "theorem linking your declared morphology, tendon, and controller parameters "
+    "(e.g., effective stiffness margin `k_t + kp > 1.25 * mass * 9.81 * length`, "
+    "or a closed-loop actuator torque-envelope bound under a non-zero perturbed state) "
+    "— do NOT submit only rest-equilibrium identities and an uncoupled `V(x) = x^2` lemma. "
     "Output strict JSON with keys: "
     "'hypothesis' (str), "
     "'lean_code' (complete CoDesignCandidate.lean importing Axioms.CoDesign with zero sorry or "
     "custom axioms), "
     "and 'sim_config' (dict with keys: 'mass', 'length', 'inertia', 'k_t', 'c_t', 'q0', "
     "'tau_max', 'omega_max', 'mu', 'kp', 'kd', 'energy_shaping_gain')."
+)
+
+COUPLED_PROPOSER_SYSTEM_PROMPT = (
+    "You are a formal robotics perception-to-control architect working on the coupled "
+    "GCT-to-CoDesign gym. "
+    "Sample parent designs from the archive and apply categorical mutations "
+    "(Add, Substitute, Crossover) to jointly certify bounded-memory 3D visual odometry "
+    "(GCT perception) and compliant rigid-body tendon/PD control (Co-Design) under perception "
+    "drift coupling into closed-loop actuation. "
+    "Declare concrete Lean parameter `def`s matching the union of GCT and Co-Design simulator "
+    "schemas (`k_window`, `compact_bank_cap`, `anchor_refresh_ratio`, `spatial_grid_cell_m`, "
+    "`min_parallax_ratio`, `causal_window_align`, `mass`, `length`, `inertia`, `k_t`, `c_t`, "
+    "`q0`, `tau_max`, `omega_max`, `mu`, `kp`, `kd`, `energy_shaping_gain`) so the Lean proof "
+    "is the source of truth reconciled into JAX simulation. "
+    "Prove coupled perception-control guarantees (such as bounded KV memory together with "
+    "effective stiffness/torque margins or drift-perturbation bounds, reusing promoted theorems "
+    "from Axioms.Discovered when helpful). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete CoupledCandidate.lean importing Axioms.Coupled with zero sorry or "
+    "custom axioms), "
+    "and 'sim_config' (dict with GCT keys: 'use_spatial_rope', 'use_anchor_refresh', "
+    "'min_parallax_ctrl', 'causal_window_align', 'bounded_memory', 'k_window', "
+    "'compact_bank_cap', 'anchor_refresh_ratio', 'spatial_grid_cell_m', 'min_parallax_ratio', "
+    "and Co-Design keys: 'mass', 'length', 'inertia', 'k_t', 'c_t', 'q0', 'tau_max', "
+    "'omega_max', 'mu', 'kp', 'kd', 'energy_shaping_gain')."
 )
 
 PROVER_SYSTEM_PROMPT = (
@@ -100,6 +137,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         candidate_rel="CoDesignCandidate.lean",
         system_prompt=CODESIGN_PROPOSER_SYSTEM_PROMPT,
     ),
+    "coupled": TrackSpec(
+        name="coupled",
+        axiom_rel="Axioms/Coupled.lean",
+        candidate_rel="CoupledCandidate.lean",
+        system_prompt=COUPLED_PROPOSER_SYSTEM_PROMPT,
+    ),
 }
 
 DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
@@ -115,6 +158,15 @@ DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
     "kp": 6.0,
     "kd": 2.0,
     "energy_shaping_gain": 0.1,
+}
+
+DEFAULT_COUPLED_FIXED_CONFIG: dict[str, Any] = {
+    "use_spatial_rope": True,
+    "use_anchor_refresh": True,
+    "min_parallax_ctrl": True,
+    "causal_window_align": True,
+    "bounded_memory": True,
+    **DEFAULT_CODESIGN_FIXED_CONFIG,
 }
 
 
@@ -231,6 +283,76 @@ def extract_json_object(raw_response: str) -> dict[str, Any]:
             return parsed
 
     raise ValueError(f"Could not parse JSON object from proposer response: {last_err}")
+
+
+_PROMOTED_DECL_RE = re.compile(
+    r"(?m)^\s*(?:(?:private|protected|noncomputable|unsafe|partial)\s+)*"
+    r"(?:def|theorem|lemma|structure|inductive|abbrev|instance)\b"
+)
+_PROMOTED_NS_RE = re.compile(r"(?m)^\s*namespace\s+Discovered\.\w+")
+
+
+def load_discovered_axioms(workspace: Path) -> str | None:
+    """Read Axioms/Discovered.lean when it contains promoted definitions beyond the empty stub."""
+    discovered_path = workspace / "Axioms" / "Discovered.lean"
+    if not discovered_path.exists():
+        return None
+    raw = discovered_path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return None
+    cleaned = strip_lean_comments(raw)
+    if _PROMOTED_NS_RE.search(cleaned) or _PROMOTED_DECL_RE.search(cleaned):
+        return raw
+    return None
+
+
+def is_exploration_step(step_id: int, occupied_count: int, unoccupied: list[str]) -> bool:
+    """Return True when MAP-Elites should steer the Proposer toward an unoccupied niche."""
+    return bool(unoccupied) and (occupied_count < 4 or step_id % 3 == 0)
+
+
+def build_exploration_directive(
+    step_id: int,
+    occupied_count: int,
+    unoccupied: list[str],
+    track: str,
+) -> str:
+    """Build a MAP-Elites steering directive for basin-jump exploration or parent refinement."""
+    if is_exploration_step(step_id, occupied_count, unoccupied):
+        target_niche = unoccupied[(step_id - 1) % len(unoccupied)]
+        if track == "codesign":
+            guidance = (
+                "Vary morphology scale (`mass`, `length`, `inertia`) and tendon stiffness (`k_t`, "
+                "including rigid `k_t = 0.0` vs compliant `k_t > 0.0`) boldly instead of "
+                "micro-tweaking the same parent."
+            )
+        elif track == "gct":
+            guidance = (
+                "Vary `k_window`, `compact_bank_cap`, and mechanism complexity flags "
+                "(`use_spatial_rope`, `use_anchor_refresh`, `min_parallax_ctrl`, "
+                "`causal_window_align`, `bounded_memory`) boldly to reach the target regime."
+            )
+        elif track == "coupled":
+            guidance = (
+                "Jointly balance perception memory/window budget (`k_window`, `compact_bank_cap`, "
+                "`use_spatial_rope`, `use_anchor_refresh`, `min_parallax_ctrl`) and tendon "
+                "compliance/control (`k_t`, `c_t`, `kp`, `kd`, `energy_shaping_gain`) to reach "
+                "the target safety, efficiency, and memory tier."
+            )
+        else:
+            guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
+        return (
+            f"Mode: EXPLORE (basin-jump exploration). "
+            f"Target unoccupied niche: `{target_niche}` "
+            f"({occupied_count} niches occupied, {len(unoccupied)} target niches remaining). "
+            f"{guidance}"
+        )
+
+    return (
+        f"Mode: EXPLOIT (mutation/crossover refinement). "
+        f"Refine or recombine the sampled parent elites ({occupied_count} niches occupied) to "
+        "improve score and formal proof strength while preserving physical feasibility."
+    )
 
 
 def append_ledger(ledger_path: Path, entry: dict[str, Any]) -> None:
@@ -354,6 +476,17 @@ async def step_iteration(
         history_summary = load_recent_ledger(ledger_path)
         parents = archive.sample_parents(k=2, track=cfg.track)
         archive_summary = archive.format_summary(track=cfg.track)
+        occupied_count = len(archive.all_elites(track=cfg.track))
+        unoccupied = archive.unoccupied_niches(track=cfg.track)
+
+    mode = "explore" if is_exploration_step(step_id, occupied_count, unoccupied) else "exploit"
+    exploration_directive = build_exploration_directive(
+        step_id,
+        occupied_count,
+        unoccupied,
+        cfg.track,
+    )
+    discovered_axioms = load_discovered_axioms(workspace)
 
     parent_block = (
         json.dumps(
@@ -372,24 +505,32 @@ async def step_iteration(
         else "None yet"
     )
 
+    prompt_sections = [f"Read-only {track_spec.axiom_rel}:\n{axioms}"]
+    if discovered_axioms is not None:
+        prompt_sections.append(
+            "Promoted Macro-Axioms (Axioms/Discovered.lean — you may import Axioms.Discovered "
+            f"to reuse and compose these):\n{discovered_axioms}"
+        )
+    prompt_sections.extend(
+        [
+            f"MAP-Elites Archive ({cfg.track}):\n{archive_summary}",
+            f"Search Directive:\n{exploration_directive}",
+            f"Sampled Parents for Mutation/Crossover:\n{parent_block}",
+            f"Recent Ledger:\n{history_summary}",
+        ]
+    )
+    user_prompt = "\n\n".join(prompt_sections)
+
     proposer_model, fallback_model = _select_step_proposer(cfg, step_id)
     worker_tag = f"[Step {step_id}][W{worker_id}][{cfg.track}]"
-    print(f"{worker_tag} Proposing via {cfg.provider}/{proposer_model}...", flush=True)
+    print(f"{worker_tag} Proposing via {cfg.provider}/{proposer_model} ({mode})...", flush=True)
     try:
         proposal, used_model = await _request_proposal(
             client,
             proposer_model,
             [
                 {"role": "system", "content": track_spec.system_prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Read-only {track_spec.axiom_rel}:\n{axioms}\n\n"
-                        f"MAP-Elites Archive ({cfg.track}):\n{archive_summary}\n\n"
-                        f"Sampled Parents for Mutation/Crossover:\n{parent_block}\n\n"
-                        f"Recent Ledger:\n{history_summary}"
-                    ),
-                },
+                {"role": "user", "content": user_prompt},
             ],
             fallback_model=fallback_model,
         )
@@ -400,6 +541,7 @@ async def step_iteration(
         entry = {
             "step": step_id,
             "track": cfg.track,
+            "mode": mode,
             "proposer_model": proposer_model,
             "status": "PROPOSER_ERROR",
             "error": str(exc)[:500],
@@ -440,6 +582,7 @@ async def step_iteration(
                     entry = {
                         "step": step_id,
                         "track": cfg.track,
+                        "mode": mode,
                         "proposer_model": used_model,
                         "status": "FALSIFIED_IN_SIM",
                         "hypothesis": hypothesis,
@@ -503,6 +646,7 @@ async def step_iteration(
             entry = {
                 "step": step_id,
                 "track": cfg.track,
+                "mode": mode,
                 "proposer_model": used_model,
                 "status": "LEAN_FAIL",
                 "hypothesis": hypothesis,
@@ -534,6 +678,7 @@ async def step_iteration(
                 entry = {
                     "step": step_id,
                     "track": cfg.track,
+                    "mode": mode,
                     "proposer_model": used_model,
                     "status": "SIM_ERROR",
                     "hypothesis": hypothesis,
@@ -558,6 +703,7 @@ async def step_iteration(
                     entry = {
                         "step": step_id,
                         "track": cfg.track,
+                        "mode": mode,
                         "proposer_model": used_model,
                         "status": "VERIFIED" if sim_res["passed"] else "FALSIFIED_IN_SIM",
                         "hypothesis": hypothesis,
@@ -619,7 +765,7 @@ def run_local_check(
             track="gct",
             red_team=red_team,
         )
-    else:
+    elif track == "codesign":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -637,6 +783,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="codesign",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="coupled",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_COUPLED_FIXED_CONFIG,
+            track="coupled",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="coupled",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -800,7 +965,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--track",
         choices=sorted(TRACK_SPECS),
         default="gct",
-        help="Discovery track: gct (3D vision audit) or codesign (morphology/control)",
+        help=(
+            "Discovery track: gct (3D vision audit), codesign (morphology/control), "
+            "or coupled (perception-to-control)"
+        ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
     parser.add_argument(

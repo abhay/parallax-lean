@@ -5,12 +5,16 @@ Local neuro-symbolic **Lean 4 + JAX** research gym for auditing the Geometric Co
 ## Layout
 
 - [GCTAxioms.lean](GCTAxioms.lean) — Read-only first-principles GCT definitions, parallax coupling state, and formal audit theorems.
+- [Axioms/GCTAudit.lean](Axioms/GCTAudit.lean) — Complete 8-theorem formal audit-and-resolution suite covering all four gaps in `gct.pdf` (quadratic FLOPs, unbounded scale gradient explosion, bidirectional-vs-causal leakage, temporal RoPE OOB loop gap) and their constructive fixes.
 - [Axioms/CoDesign.lean](Axioms/CoDesign.lean) — Read-only robotics control & morphology co-design axioms (rigid links, elastic tendons, actuator torque-speed envelopes, friction cones, Lyapunov certificates).
-- [Axioms/Discovered.lean](Axioms/Discovered.lean) — Target library where verified macro-axioms are promoted by the Meta-Supervisor.
-- [Candidate.lean](Candidate.lean) & [CoDesignCandidate.lean](CoDesignCandidate.lean) — Agent-editable starter candidates for the `gct` and `codesign` tracks.
-- [lean_extract.py](lean_extract.py) — Authoritative Lean↔JAX parameter extractor and config reconciler (Lean constants override proposed `sim_config` values).
+- [Axioms/Coupled.lean](Axioms/Coupled.lean) — Unified closed-loop perception-to-control coupling axioms (GCT pose drift perturbation bounds, actuator headroom preservation, sway-driven parallax positivity).
+- [Axioms/Discovered.lean](Axioms/Discovered.lean) — Promoted macro-axioms that have passed both Lean 4 kernel verification and JAX falsification (fed back into Proposer prompts for composition).
+- [Candidate.lean](Candidate.lean), [CoDesignCandidate.lean](CoDesignCandidate.lean), & [CoupledCandidate.lean](CoupledCandidate.lean) — Starter candidates for the `gct`, `codesign`, and `coupled` tracks.
+- [lean_extract.py](lean_extract.py) — Authoritative Lean↔JAX parameter extractor and config reconciler across all three tracks.
 - [falsify_gct.py](falsify_gct.py) — Continuous-parameter JAX trajectory falsifier and `jax.vmap` Red-Team counterexample searcher (`--adversarial`, `--red-team`).
 - [falsify_codesign.py](falsify_codesign.py) — Vectorized JAX closed-loop stance-recovery rollout evaluator scoring Cost of Transport and recovery basin across payload/friction perturbations.
+- [falsify_coupled.py](falsify_coupled.py) — Vectorized two-way coupled JAX evaluator where robot sway sets GCT camera parallax and GCT pose drift feeds back into active control (while passive tendons stay drift-immune).
+- [paper_report.py](paper_report.py) — Reproducible Markdown/JSON paper evidence exporter (verified Lean theorem inventory, 7-way Red-Team GCT ablation table, and multi-track MAP-Elites archive summary).
 - [lean_worker.py](lean_worker.py) — Cached `LEAN_PATH` + direct `lean` invocation, `maxHeartbeats` bounding, and persistent `lean --server` LSP verifier pool (~260 ms warm checks).
 - [jax_worker.py](jax_worker.py) — Persistent warm JAX evaluator worker pool with disk XLA cache (`.jax_cache/`, ~6–115 ms warm checks).
 - [verify.py](verify.py) — Hard verification and anti-cheat gates (comment-aware static audit, SHA-256 axiom integrity check, warm Lean LSP / direct Lean kernel check, warm JAX runner).
@@ -39,6 +43,7 @@ uv sync
 ```bash
 uv run python orchestrator.py --check-local --track gct --red-team
 uv run python orchestrator.py --check-local --track codesign --adversarial
+uv run python orchestrator.py --check-local --track coupled --adversarial
 ```
 
 ### 4. Run multi-agent discovery loop
@@ -52,19 +57,23 @@ Copy `.env.example` to `.env` and set the secret for the provider you want (`MAR
 cp .env.example .env
 # Edit .env and add MARIN_API_KEY and/or INFERENCE_NET_API_KEY
 
-# Track 1: GCT formal audit + Red-Team counterexample search (4 concurrent workers)
-uv run python orchestrator.py --provider marin --track gct --red-team --workers 4 --steps 25
+# Track 1: GCT formal audit + Red-Team counterexample search
+uv run python orchestrator.py --provider marin --track gct --red-team --workers 12 --steps 25
 
 # Track 2: Control & morphology co-design
-uv run python orchestrator.py --provider marin --track codesign --adversarial --workers 4 --steps 25
+uv run python orchestrator.py --provider marin --track codesign --adversarial --workers 12 --steps 25
+
+# Track 3: Unified closed-loop perception-to-control coupling
+uv run python orchestrator.py --provider marin --track coupled --adversarial --workers 12 --steps 25
 ```
 
-### 5. Meta-Review & Promote Verified Mechanisms
+### 5. Meta-Review, Promotion & Paper Evidence Export
 
 ```bash
 uv run python promote.py --report
 uv run python promote.py --promote <niche_key> --dry-run
 uv run python promote.py --promote <niche_key>
+uv run python paper_report.py
 ```
 
 ## Development Checks

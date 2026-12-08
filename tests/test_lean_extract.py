@@ -1,10 +1,16 @@
+from pathlib import Path
+
 import pytest
 
 from lean_extract import (
+    COUPLED_PARAM_SPECS,
     extract_codesign_params,
+    extract_coupled_params,
     extract_gct_params,
     reconcile_sim_config,
 )
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_extract_gct_params_parses_literals_rationals_bools_and_ignores_functions() -> None:
@@ -155,3 +161,35 @@ def test_reconcile_sim_config_supports_codesign_and_rejects_unknown_track() -> N
 
     with pytest.raises(ValueError, match="Unsupported track"):
         reconcile_sim_config(lean_source, {}, track="unknown")
+
+
+def test_extract_and_reconcile_coupled_candidate_params() -> None:
+    lean_source = (REPO_ROOT / "CoupledCandidate.lean").read_text(encoding="utf-8")
+    extracted = extract_coupled_params(lean_source)
+
+    assert set(extracted.keys()) == set(COUPLED_PARAM_SPECS.keys())
+    assert extracted["k_window"] == 48
+    assert extracted["compact_bank_cap"] == 128
+    assert extracted["anchor_refresh_ratio"] == pytest.approx(1.8)
+    assert extracted["use_anchor_refresh"] is True
+    assert extracted["k_t"] == pytest.approx(7.5)
+    assert extracted["kp"] == pytest.approx(9.5)
+
+    proposed = {
+        "k_window": 64,
+        "use_anchor_refresh": False,
+        "k_t": 0.0,
+        "kp": 20.0,
+        "seed": 7,
+    }
+    effective, mismatches = reconcile_sim_config(lean_source, proposed, track="coupled")
+
+    assert effective["k_window"] == 48
+    assert effective["use_anchor_refresh"] is True
+    assert effective["k_t"] == pytest.approx(7.5)
+    assert effective["kp"] == pytest.approx(9.5)
+    assert effective["seed"] == 7
+    assert len(mismatches) == 4
+    joined = "\n".join(mismatches)
+    for key in ("k_window", "use_anchor_refresh", "k_t", "kp"):
+        assert key in joined

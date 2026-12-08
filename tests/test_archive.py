@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from archive import MAPElitesArchive, compute_niche
+from archive import MAPElitesArchive, compute_niche, format_niche_key
 
 
 def _sim(passed: bool, score: float, ate: float, kv: int) -> dict:
@@ -233,3 +233,111 @@ def test_archive_migrates_legacy_db_missing_track_and_sim_result_columns(tmp_pat
     assert inserted is True
     assert niche == "codesign:efficient:high:compliant"
     assert len(archive.all_elites()) == 2
+
+
+@pytest.mark.parametrize(
+    ("sim_result", "expected_dims", "expected_key"),
+    [
+        (
+            {
+                "ate_meters": 0.42,
+                "recovery_rate": 0.96,
+                "cost_of_transport": 0.15,
+                "max_kv_tokens": 35_000,
+            },
+            ("tight", "ultra", "compact"),
+            "coupled:tight:ultra:compact",
+        ),
+        (
+            {
+                "ate_meters": 0.48,
+                "recovery_rate": 0.92,
+                "cost_of_transport": 0.45,
+                "max_kv_tokens": 52_000,
+            },
+            ("safe", "efficient", "bounded"),
+            "coupled:safe:efficient:bounded",
+        ),
+        (
+            {
+                "ate_meters": 1.15,
+                "recovery_rate": 0.85,
+                "cost_of_transport": 0.95,
+                "max_kv_tokens": 64_000,
+            },
+            ("marginal", "heavy", "unbounded"),
+            "coupled:marginal:heavy:unbounded",
+        ),
+    ],
+)
+def test_coupled_compute_niche_and_key_format(
+    sim_result: dict,
+    expected_dims: tuple[str, str, str],
+    expected_key: str,
+) -> None:
+    dims = compute_niche({}, sim_result, track="coupled")
+    assert dims == expected_dims
+    assert format_niche_key(dims, track="coupled") == expected_key
+
+
+def test_unoccupied_niches_shrinks_as_elites_fill_per_track(tmp_path: Path) -> None:
+    archive = MAPElitesArchive(tmp_path / "archive.db")
+
+    gct_initial = archive.unoccupied_niches(track="gct")
+    cs_initial = archive.unoccupied_niches(track="codesign")
+    coupled_initial = archive.unoccupied_niches(track="coupled")
+    assert len(gct_initial) == 18
+    assert len(cs_initial) == 8
+    assert len(coupled_initial) == 8
+    assert "high:compact:tight" in gct_initial
+    assert "codesign:ultra:high:compliant" in cs_initial
+    assert "coupled:tight:ultra:compact" in coupled_initial
+
+    archive.upsert(
+        step_id=1,
+        hypothesis="coupled elite",
+        lean_code="import Axioms.Coupled",
+        sim_config={"use_spatial_rope": True, "bounded_memory": True, "k_t": 12.0},
+        sim_result={
+            "passed": True,
+            "score": 44.0,
+            "ate_meters": 0.35,
+            "max_kv_tokens": 34_000,
+            "flops_giga": 0.3,
+            "cost_of_transport": 0.16,
+            "recovery_rate": 0.97,
+            "max_torque_ratio": 0.68,
+            "friction_violations": 0,
+        },
+        track="coupled",
+    )
+    archive.upsert(
+        step_id=2,
+        hypothesis="failing coupled candidate should not fill niche",
+        lean_code="import Axioms.Coupled",
+        sim_config={},
+        sim_result={
+            "passed": False,
+            "score": 0.0,
+            "ate_meters": 0.75,
+            "max_kv_tokens": 50_000,
+            "flops_giga": 0.4,
+            "cost_of_transport": 0.5,
+            "recovery_rate": 0.91,
+            "max_torque_ratio": 1.2,
+            "friction_violations": 2,
+        },
+        track="coupled",
+    )
+
+    coupled_after = archive.unoccupied_niches(track="coupled")
+    assert len(coupled_after) == 7
+    assert "coupled:tight:ultra:compact" not in coupled_after
+    assert "coupled:safe:efficient:bounded" in coupled_after
+    assert len(archive.unoccupied_niches(track="gct")) == 18
+    assert len(archive.unoccupied_niches(track="codesign")) == 8
+
+    summary = archive.format_summary(track="coupled")
+    assert "coupled:tight:ultra:compact" in summary
+    assert "ate=0.35m" in summary
+    assert "cot=0.16" in summary
