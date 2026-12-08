@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from archive import compute_niche, format_niche_key
 from benchmark_verified_gct import (
     benchmark_four_fix_ablation_matrix,
     benchmark_horizon_scaling_curve,
@@ -13,19 +14,22 @@ from benchmark_verified_gct import (
     benchmark_ringbank_loop_revisit,
     benchmark_training_stability,
 )
-from falsify_multilink import benchmark_multilink_ablation
+from falsify_biped_mujoco import benchmark_biped_mujoco_ablation
+from falsify_multilink import benchmark_multilink_ablation, simulate_multilink_rollouts
 from gct_verified_jax import (
     GCTModelConfig,
     init_gct_params,
     init_verified_kv_state,
     make_jit_verified_step,
 )
+from lean_extract import reconcile_sim_config
 from lingbot_verified_patch import (
     SpatialRingBankController,
     VerifiedLingBotConfig,
     apply_capped_special_eviction,
     compute_floored_scale,
 )
+from scripts.eval_tum_rgbd import umeyama_ate_rmse
 
 
 def test_verified_gct_static_shape_and_spatial_dedup() -> None:
@@ -147,3 +151,66 @@ def test_multilink_biarticular_adaptive_kp_outperforms_rigid_pd() -> None:
     assert bi_adapt["recovery_rate"] > rigid["recovery_rate"]
     assert bi_adapt["max_torque_ratio"] < rigid["max_torque_ratio"]
     assert bi_adapt["friction_violations"] < rigid["friction_violations"]
+
+
+def test_multilink_track_extraction_niche_and_gate_contracts() -> None:
+    lean_src = """
+    def m1 : ℝ := 2.2
+    def m2 : ℝ := 0.4
+    def l1 : ℝ := 0.65
+    def l2 : ℝ := 0.30
+    def i1 : ℝ := 0.22
+    def i2 : ℝ := 0.04
+    def k_hip : ℝ := 11.0
+    def k_knee : ℝ := 5.0
+    def k_bi : ℝ := 1.5
+    def k_cubic : ℝ := 0.5
+    def c_hip : ℝ := 2.0
+    def c_knee : ℝ := 0.9
+    def kp1 : ℝ := 8.0
+    def kp2 : ℝ := 6.0
+    def kd1 : ℝ := 1.8
+    def kd2 : ℝ := 1.0
+    def adaptive_beta : ℝ := 6.0
+    def tau_max : ℝ := 20.0
+    def omega_max : ℝ := 12.0
+    """
+    cfg, mismatches = reconcile_sim_config(lean_src, {"kp1": 99.0}, track="multilink")
+    assert cfg["kp1"] == 8.0
+    assert any("kp1" in m for m in mismatches)
+
+    baseline = simulate_multilink_rollouts({}, n_rollouts=64)
+    assert baseline["passed"] is False
+
+    res = simulate_multilink_rollouts(cfg, n_rollouts=64)
+    assert res["passed"] is True
+    assert res["friction_violations"] == 0
+    assert res["recovery_rate"] >= 0.98
+    niche = format_niche_key(compute_niche(cfg, res, track="multilink"), track="multilink")
+    assert niche == "multilink:ultra:high:adaptive"
+
+
+def test_mujoco_3link_biped_biarticular_adaptive_beats_rigid_pd() -> None:
+    rows = {r["config"]: r for r in benchmark_biped_mujoco_ablation(n_episodes=12)}
+    rigid = rows["rigid_pd_fixed_kp"]
+    bi_fixed = rows["biarticular_fixed_kp"]
+    bi_adapt = rows["biarticular_adaptive_kp"]
+
+    assert bi_adapt["mean_cot"] < bi_fixed["mean_cot"] < rigid["mean_cot"]
+    assert bi_adapt["survival_rate"] >= rigid["survival_rate"]
+    assert bi_adapt["median_poincare_ratio"] < rigid["median_poincare_ratio"]
+
+
+def test_umeyama_sim3_recovers_zero_ate_under_similarity_transform() -> None:
+    rng = np.random.default_rng(0)
+    gt = rng.normal(size=(50, 3))
+    theta = 0.7
+    rot = np.array(
+        [
+            [np.cos(theta), -np.sin(theta), 0.0],
+            [np.sin(theta), np.cos(theta), 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    pred = (2.5 * (rot @ gt.T)).T + np.array([1.2, -3.4, 0.8])
+    assert umeyama_ate_rmse(pred, gt) < 1e-10

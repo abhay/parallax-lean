@@ -232,6 +232,140 @@ def evaluate_multilink(
     }
 
 
+def _check_multilink_bounds(cfg: dict[str, Any]) -> list[str]:
+    failures: list[str] = []
+    checks = [
+        ("m1", 0.3, 5.0),
+        ("m2", 0.2, 4.0),
+        ("l1", 0.2, 1.2),
+        ("l2", 0.2, 1.2),
+        ("i1", 0.02, 2.0),
+        ("i2", 0.02, 2.0),
+        ("tau_max", 5.0, 40.0),
+        ("omega_max", 4.0, 20.0),
+    ]
+    for key, lo, hi in checks:
+        val = float(cfg.get(key, 1.0))
+        if not (lo <= val <= hi):
+            failures.append(f"bounds_{key}")
+    nonneg = (
+        "k_hip",
+        "k_knee",
+        "k_bi",
+        "k_cubic",
+        "c_hip",
+        "c_knee",
+        "kp1",
+        "kp2",
+        "kd1",
+        "kd2",
+        "adaptive_beta",
+    )
+    for key in nonneg:
+        if float(cfg.get(key, 0.0)) < 0.0:
+            failures.append(f"negative_{key}")
+    return failures
+
+
+def simulate_multilink_rollouts(
+    cfg: dict[str, Any],
+    *,
+    n_rollouts: int = 256,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Evaluate a 2-link hybrid-impact design with gym pass/fail and scoring gates."""
+    # Default empty config represents rigid fixed-gain PD baseline (fails friction gate)
+    merged: dict[str, Any] = {
+        "m1": 1.2,
+        "m2": 0.8,
+        "l1": 0.45,
+        "l2": 0.45,
+        "i1": 0.14,
+        "i2": 0.10,
+        "k_hip": 0.0,
+        "k_knee": 0.0,
+        "k_bi": 0.0,
+        "k_cubic": 0.0,
+        "c_hip": 0.05,
+        "c_knee": 0.05,
+        "kp1": 24.0,
+        "kp2": 18.0,
+        "kd1": 3.5,
+        "kd2": 2.5,
+        "adaptive_beta": 0.0,
+        "tau_max": 18.0,
+        "omega_max": 12.0,
+        **cfg,
+    }
+    failure_modes = _check_multilink_bounds(merged)
+    if failure_modes:
+        return {
+            "passed": False,
+            "score": 0.0,
+            "cost_of_transport": 999.0,
+            "recovery_rate": 0.0,
+            "max_torque_ratio": 999.0,
+            "friction_violations": 99999,
+            "saturation_violations": 99999,
+            "failure_modes": failure_modes,
+        }
+
+    raw = evaluate_multilink(merged, n_rollouts=n_rollouts, seed=seed)
+    cot = float(raw["mean_cot"])
+    rec = float(raw["recovery_rate"])
+    max_tr = float(raw["max_torque_ratio"])
+    fric = int(raw["friction_violations"])
+    sat = int(raw["saturation_violations"])
+
+    if fric > 0:
+        failure_modes.append("friction_violation")
+    if sat > 0:
+        failure_modes.append("saturation_violation")
+    if rec < 0.90:
+        failure_modes.append("low_recovery")
+    if max_tr > 0.85:
+        failure_modes.append("torque_limit")
+    if cot > 0.25:
+        failure_modes.append("high_cot")
+
+    passed = len(failure_modes) == 0
+    score = round((10.0 / (cot + 0.05)) * rec, 4) if passed else 0.0
+    return {
+        "passed": passed,
+        "score": score,
+        "cost_of_transport": cot,
+        "recovery_rate": rec,
+        "max_torque_ratio": max_tr,
+        "friction_violations": fric,
+        "saturation_violations": sat,
+        "failure_modes": failure_modes,
+    }
+
+
+def run_adversarial_suite(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Run nominal + harsh-seed adversarial 2-link hybrid-impact verification."""
+    res_nom = simulate_multilink_rollouts(cfg, n_rollouts=256, seed=0)
+    res_adv = simulate_multilink_rollouts(cfg, n_rollouts=256, seed=7)
+    failure_modes = sorted(set(res_nom["failure_modes"]) | set(res_adv["failure_modes"]))
+    passed = bool(res_nom["passed"] and res_adv["passed"])
+    worst_cot = max(float(res_nom["cost_of_transport"]), float(res_adv["cost_of_transport"]))
+    worst_rec = min(float(res_nom["recovery_rate"]), float(res_adv["recovery_rate"]))
+    worst_tr = max(float(res_nom["max_torque_ratio"]), float(res_adv["max_torque_ratio"]))
+    total_fric = int(res_nom["friction_violations"]) + int(res_adv["friction_violations"])
+    total_sat = int(res_nom["saturation_violations"]) + int(res_adv["saturation_violations"])
+    score = round((10.0 / (worst_cot + 0.05)) * worst_rec, 4) if passed else 0.0
+    return {
+        "passed": passed,
+        "score": score,
+        "cost_of_transport": round(worst_cot, 4),
+        "recovery_rate": round(worst_rec, 4),
+        "max_torque_ratio": round(worst_tr, 4),
+        "friction_violations": total_fric,
+        "saturation_violations": total_sat,
+        "failure_modes": failure_modes,
+    }
+
+
 def benchmark_multilink_ablation(n_rollouts: int = 256) -> list[dict[str, Any]]:
     """Compare rigid PD vs. biarticular compliant vs. adaptive kp(ε) on 2-link hybrid leg."""
     suites = [
@@ -297,8 +431,20 @@ def benchmark_multilink_ablation(n_rollouts: int = 256) -> list[dict[str, Any]]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="2-link hybrid-impact legged robot JAX benchmark")
     parser.add_argument("--rollouts", type=int, default=256)
+    parser.add_argument("--adversarial", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("config_json", nargs="?", default=None)
     args = parser.parse_args(argv)
+
+    if args.config_json is not None:
+        cfg = json.loads(args.config_json)
+        res = (
+            run_adversarial_suite(cfg)
+            if args.adversarial
+            else simulate_multilink_rollouts(cfg, n_rollouts=args.rollouts)
+        )
+        print(json.dumps(res))
+        return
 
     rows = benchmark_multilink_ablation(n_rollouts=args.rollouts)
     if args.json:

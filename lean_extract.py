@@ -40,6 +40,28 @@ COUPLED_PARAM_SPECS: dict[str, str] = {
     **CODESIGN_PARAM_SPECS,
 }
 
+MULTILINK_PARAM_SPECS: dict[str, str] = {
+    "m1": "float",
+    "m2": "float",
+    "l1": "float",
+    "l2": "float",
+    "i1": "float",
+    "i2": "float",
+    "k_hip": "float",
+    "k_knee": "float",
+    "k_bi": "float",
+    "k_cubic": "float",
+    "c_hip": "float",
+    "c_knee": "float",
+    "kp1": "float",
+    "kp2": "float",
+    "kd1": "float",
+    "kd2": "float",
+    "adaptive_beta": "float",
+    "tau_max": "float",
+    "omega_max": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -233,6 +255,11 @@ def extract_coupled_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, COUPLED_PARAM_SPECS)
 
 
+def extract_multilink_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete 2-link hybrid-impact parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, MULTILINK_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -264,8 +291,12 @@ def reconcile_sim_config(
         lean_params = extract_codesign_params(lean_source)
     elif normalized_track == "coupled":
         lean_params = extract_coupled_params(lean_source)
+    elif normalized_track == "multilink":
+        lean_params = extract_multilink_params(lean_source)
     else:
-        raise ValueError(f"Unsupported track {track!r}; expected 'gct', 'codesign', or 'coupled'.")
+        raise ValueError(
+            f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', or 'multilink'."
+        )
 
     effective_config = dict(proposed_config)
     mismatches: list[str] = []

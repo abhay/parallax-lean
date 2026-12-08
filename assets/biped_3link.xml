@@ -1,0 +1,56 @@
+<mujoco model="biped_3link_planar">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="RK4" iterations="50"/>
+
+  <default>
+    <joint damping="0.1" armature="0.02"/>
+    <geom condim="3" friction="0.7 0.005 0.0001" contype="1" conaffinity="1"/>
+  </default>
+
+  <worldbody>
+    <geom name="floor" type="plane" pos="0 0 0" size="25 5 0.1" rgba="0.85 0.85 0.85 1"/>
+
+    <!-- Planar floating torso (x, z, pitch) -->
+    <body name="torso" pos="0 0 0.88">
+      <joint name="root_x" type="slide" axis="1 0 0" damping="0"/>
+      <joint name="root_z" type="slide" axis="0 0 1" damping="0"/>
+      <joint name="root_pitch" type="hinge" axis="0 1 0" damping="0"/>
+      <geom name="torso_geom" type="capsule" fromto="0 0 0 0 0 0.36" size="0.068" mass="3.2" rgba="0.2 0.45 0.8 1"/>
+
+      <!-- Left leg (hip + knee + compliant ankle foot) -->
+      <body name="left_thigh" pos="0 0.07 0">
+        <joint name="left_hip" type="hinge" axis="0 1 0" range="-1.2 1.2" stiffness="0" damping="0.4"/>
+        <geom name="left_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.44" size="0.042" mass="1.3" rgba="0.25 0.6 0.35 1"/>
+        <body name="left_shin" pos="0 0 -0.44">
+          <joint name="left_knee" type="hinge" axis="0 1 0" range="-1.2 0.1" stiffness="0" damping="0.4"/>
+          <geom name="left_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.032" mass="0.45" rgba="0.3 0.7 0.45 1"/>
+          <body name="left_ankle_body" pos="0 0 -0.42">
+            <joint name="left_ankle" type="hinge" axis="0 1 0" range="-0.5 0.5" stiffness="75" damping="12.0"/>
+            <geom name="left_foot" type="capsule" fromto="-0.12 0 0 0.16 0 0" size="0.028" mass="0.2" rgba="0.15 0.15 0.15 1"/>
+          </body>
+        </body>
+      </body>
+
+      <!-- Right leg (hip + knee + compliant ankle foot) -->
+      <body name="right_thigh" pos="0 -0.07 0">
+        <joint name="right_hip" type="hinge" axis="0 1 0" range="-1.2 1.2" stiffness="0" damping="0.4"/>
+        <geom name="right_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.44" size="0.042" mass="1.3" rgba="0.75 0.35 0.25 1"/>
+        <body name="right_shin" pos="0 0 -0.44">
+          <joint name="right_knee" type="hinge" axis="0 1 0" range="-1.2 0.1" stiffness="0" damping="0.4"/>
+          <geom name="right_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.40" size="0.032" mass="0.45" rgba="0.85 0.45 0.35 1"/>
+          <body name="right_ankle_body" pos="0 0 -0.42">
+            <joint name="right_ankle" type="hinge" axis="0 1 0" range="-0.5 0.5" stiffness="75" damping="12.0"/>
+            <geom name="right_foot" type="capsule" fromto="-0.12 0 0 0.16 0 0" size="0.028" mass="0.2" rgba="0.15 0.15 0.15 1"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="act_l_hip" joint="left_hip" gear="1" ctrlrange="-35 35"/>
+    <motor name="act_l_knee" joint="left_knee" gear="1" ctrlrange="-30 30"/>
+    <motor name="act_r_hip" joint="right_hip" gear="1" ctrlrange="-35 35"/>
+    <motor name="act_r_knee" joint="right_knee" gear="1" ctrlrange="-30 30"/>
+  </actuator>
+</mujoco>

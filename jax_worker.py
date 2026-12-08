@@ -58,6 +58,13 @@ def _worker_main() -> None:
                     result = falsify_coupled.run_adversarial_suite(cfg)
                 else:
                     result = falsify_coupled.simulate_coupled_rollouts(cfg)
+            elif track == "multilink":
+                import falsify_multilink
+
+                if adversarial:
+                    result = falsify_multilink.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_multilink.simulate_multilink_rollouts(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

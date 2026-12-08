@@ -34,6 +34,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("ultra", "efficient"),
         ("compact", "bounded"),
     ),
+    "multilink": (
+        ("ultra", "efficient"),
+        ("high", "medium"),
+        ("adaptive", "fixed"),
+    ),
 }
 
 
@@ -122,7 +127,30 @@ def compute_niche(
 
         return safety_tier, efficiency_tier, memory_tier
 
-    raise ValueError(f"Unsupported track {track!r}; expected 'gct', 'codesign', or 'coupled'.")
+    if track == "multilink":
+        cot = float(sim_result.get("cost_of_transport", float("inf")))
+        if cot < 0.05:
+            efficiency_tier = "ultra"
+        elif cot < 0.15:
+            efficiency_tier = "efficient"
+        else:
+            efficiency_tier = "heavy"
+
+        recovery_rate = float(sim_result.get("recovery_rate", 0.0))
+        if recovery_rate >= 0.98:
+            robustness_tier = "high"
+        elif recovery_rate >= 0.90:
+            robustness_tier = "medium"
+        else:
+            robustness_tier = "low"
+
+        beta = float(sim_config.get("adaptive_beta", 0.0))
+        gain_tier = "adaptive" if beta > 0.0 else "fixed"
+        return efficiency_tier, robustness_tier, gain_tier
+
+    raise ValueError(
+        f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', or 'multilink'."
+    )
 
 
 def format_niche_key(dims: tuple[str, str, str], track: str = "gct") -> str:
@@ -317,7 +345,7 @@ class MAPElitesArchive:
             return "Archive empty (no verified niches yet)."
         lines = []
         for e in elites:
-            if e["track"] == "codesign":
+            if e["track"] in ("codesign", "multilink"):
                 sim = e["sim_result"]
                 cot = sim.get("cost_of_transport", "n/a")
                 rec = sim.get("recovery_rate", "n/a")

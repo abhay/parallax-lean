@@ -103,6 +103,32 @@ COUPLED_PROPOSER_SYSTEM_PROMPT = (
     "'omega_max', 'mu', 'kp', 'kd', 'energy_shaping_gain')."
 )
 
+MULTILINK_PROPOSER_SYSTEM_PROMPT = (
+    "You are a formal robotics architect working on a 2-link (hip + knee) hybrid-impact "
+    "legged robot with biarticular parallel elastic tendons, cubic hardening springs, and "
+    "perception-aware adaptive gain scheduling `kp(eps) = kp0 / (1 + beta * eps)`. "
+    "Sample parent designs from the archive and apply categorical mutations "
+    "(Add, Substitute, Crossover) to eliminate ground friction violations (0/256 rollouts), "
+    "avoid actuator torque-speed saturation, maximize disturbance recovery (>= 0.90), and "
+    "minimize Cost of Transport under +/-15% payload, low friction (mu down to 0.45), "
+    "hybrid foot-strike impacts, and GCT pose drift up to 0.40 rad. "
+    "Declare concrete Lean parameter `def`s matching the simulator schema "
+    "(`m1`, `m2`, `l1`, `l2`, `i1`, `i2`, `k_hip`, `k_knee`, `k_bi`, `k_cubic`, `c_hip`, "
+    "`c_knee`, `kp1`, `kp2`, `kd1`, `kd2`, `adaptive_beta`, `tau_max`, `omega_max`) so the "
+    "Lean proof is the source of truth reconciled into JAX simulation. "
+    "Prove 2-link mechanical guarantees (kinetic energy positivity, elastic energy positivity, "
+    "damping dissipation, hybrid foot-strike energy contraction, and adaptive gain drift-torque "
+    "bounds). Do NOT write a `module` header (use plain `import Axioms.MultiLink` / "
+    "`import Axioms.Coupled`). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete MultiLinkCandidate.lean importing Axioms.MultiLink and Axioms.Coupled "
+    "with zero sorry or custom axioms), "
+    "and 'sim_config' (dict with keys: 'm1', 'm2', 'l1', 'l2', 'i1', 'i2', 'k_hip', 'k_knee', "
+    "'k_bi', 'k_cubic', 'c_hip', 'c_knee', 'kp1', 'kp2', 'kd1', 'kd2', 'adaptive_beta', "
+    "'tau_max', 'omega_max')."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -144,6 +170,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         candidate_rel="CoupledCandidate.lean",
         system_prompt=COUPLED_PROPOSER_SYSTEM_PROMPT,
     ),
+    "multilink": TrackSpec(
+        name="multilink",
+        axiom_rel="Axioms/MultiLink.lean",
+        candidate_rel="MultiLinkCandidate.lean",
+        system_prompt=MULTILINK_PROPOSER_SYSTEM_PROMPT,
+    ),
 }
 
 DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
@@ -168,6 +200,28 @@ DEFAULT_COUPLED_FIXED_CONFIG: dict[str, Any] = {
     "causal_window_align": True,
     "bounded_memory": True,
     **DEFAULT_CODESIGN_FIXED_CONFIG,
+}
+
+DEFAULT_MULTILINK_FIXED_CONFIG: dict[str, float] = {
+    "m1": 2.2,
+    "m2": 0.4,
+    "l1": 0.65,
+    "l2": 0.30,
+    "i1": 0.22,
+    "i2": 0.04,
+    "k_hip": 11.0,
+    "k_knee": 5.0,
+    "k_bi": 1.5,
+    "k_cubic": 0.5,
+    "c_hip": 2.0,
+    "c_knee": 0.9,
+    "kp1": 8.0,
+    "kp2": 6.0,
+    "kd1": 1.8,
+    "kd2": 1.0,
+    "adaptive_beta": 6.0,
+    "tau_max": 20.0,
+    "omega_max": 12.0,
 }
 
 
@@ -339,6 +393,13 @@ def build_exploration_directive(
                 "`use_spatial_rope`, `use_anchor_refresh`, `min_parallax_ctrl`) and tendon "
                 "compliance/control (`k_t`, `c_t`, `kp`, `kd`, `energy_shaping_gain`) to reach "
                 "the target safety, efficiency, and memory tier."
+            )
+        elif track == "multilink":
+            guidance = (
+                "Jointly tune 2-link morphology (`m1`, `m2`, `l1`, `l2`), biarticular/cubic "
+                "tendons (`k_hip`, `k_knee`, `k_bi`, `k_cubic`, `c_hip`, `c_knee`), and adaptive "
+                "gain scheduling (`kp1`, `kp2`, `kd1`, `kd2`, `adaptive_beta`) to achieve zero "
+                "friction violations, >= 98% recovery, and ultra-low Cost of Transport."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -786,7 +847,7 @@ def run_local_check(
             adversarial=adversarial,
             track="codesign",
         )
-    else:
+    elif track == "coupled":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -804,6 +865,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="coupled",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="multilink",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_MULTILINK_FIXED_CONFIG,
+            track="multilink",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="multilink",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")

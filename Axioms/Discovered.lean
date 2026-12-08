@@ -3,6 +3,7 @@ module
 public import GCTAxioms
 public import Axioms.CoDesign
 public import Axioms.Coupled
+public import Axioms.MultiLink
 
 /-!
 # Discovered Macro-Axioms
@@ -594,5 +595,92 @@ theorem coupled_parallax_positive (r : RobotParallaxState)
   exact Coupled.coupled_parallax_positive r h_v
 
 end Discovered.CoupledTightUltraCompact
+
+end
+
+@[expose] public section
+
+-- Promoted from niche multilink:ultra:high:adaptive (step 337, score=175.4): Seeded proximal-mass biarticular adaptive 2-link leg (0 slip, 100% recovery, CoT 0.0070)
+namespace Discovered.MultilinkUltraHighAdaptive
+
+open MultiLink Coupled
+
+def m1 : ℝ := 2.2
+def m2 : ℝ := 0.4
+def l1 : ℝ := 0.65
+def l2 : ℝ := 0.30
+def i1 : ℝ := 0.22
+def i2 : ℝ := 0.04
+def k_hip : ℝ := 11.0
+def k_knee : ℝ := 5.0
+def k_bi : ℝ := 1.5
+def k_cubic : ℝ := 0.5
+def c_hip : ℝ := 2.0
+def c_knee : ℝ := 0.9
+def kp1 : ℝ := 8.0
+def kp2 : ℝ := 6.0
+def kd1 : ℝ := 1.8
+def kd2 : ℝ := 1.0
+def adaptive_beta : ℝ := 6.0
+def tau_max : ℝ := 20.0
+def omega_max : ℝ := 12.0
+
+def leg : TwoLinkLeg where
+  m1 := m1
+  m2 := m2
+  l1 := l1
+  l2 := l2
+  i1 := i1
+  i2 := i2
+  h_m1 := by norm_num [m1]
+  h_m2 := by norm_num [m2]
+  h_l1 := by norm_num [l1]
+  h_l2 := by norm_num [l2]
+  h_i1 := by norm_num [i1]
+  h_i2 := by norm_num [i2]
+
+def tendon : BiarticularTendon where
+  k_hip := k_hip
+  k_knee := k_knee
+  k_bi := k_bi
+  k_cubic := k_cubic
+  c_hip := c_hip
+  c_knee := c_knee
+  h_kh := by norm_num [k_hip]
+  h_kk := by norm_num [k_knee]
+  h_kbi := by norm_num [k_bi]
+  h_kc := by norm_num [k_cubic]
+  h_ch := by norm_num [c_hip]
+  h_ck := by norm_num [c_knee]
+
+def actuator : CoDesign.ActuatorEnvelope where
+  tau_max := tau_max
+  omega_max := omega_max
+  h_tau := by norm_num [tau_max]
+  h_omega := by norm_num [omega_max]
+
+theorem starter_kinetic_nonneg (c2 dq1 dq2 : ℝ) (h_c2 : c2 ^ 2 ≤ 1) :
+    0 ≤ kineticEnergy leg c2 dq1 dq2 :=
+  kineticEnergy_nonneg leg c2 dq1 dq2 h_c2
+
+theorem starter_elastic_nonneg (q1 q2 : ℝ) :
+    0 ≤ elasticEnergy tendon q1 q2 :=
+  elasticEnergy_nonneg tendon q1 q2
+
+theorem starter_damping_nonpos (dq1 dq2 : ℝ) :
+    dampingPower tendon kd1 kd2 dq1 dq2 ≤ 0 :=
+  dampingPower_nonpos tendon kd1 kd2 dq1 dq2 (by norm_num [kd1]) (by norm_num [kd2])
+
+theorem starter_hybrid_impact_contraction (c2 dq1 dq2 e : ℝ)
+    (h_c2 : c2 ^ 2 ≤ 1) (h_e0 : 0 ≤ e) (h_e1 : e ≤ 1) :
+    kineticEnergy leg c2 (e * dq1) (e * dq2) ≤ kineticEnergy leg c2 dq1 dq2 :=
+  hybrid_impact_energy_nonincreasing leg c2 dq1 dq2 e h_c2 h_e0 h_e1
+
+theorem starter_adaptive_drift_cap (eps : ℝ) (h_eps : 0 ≤ eps) :
+    adaptiveGain kp1 adaptive_beta eps * eps < kp1 / adaptive_beta :=
+  adaptive_drift_torque_uniform_bound kp1 adaptive_beta eps
+    (by norm_num [kp1]) (by norm_num [adaptive_beta]) h_eps
+
+end Discovered.MultilinkUltraHighAdaptive
 
 end

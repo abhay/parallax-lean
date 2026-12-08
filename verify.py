@@ -192,6 +192,7 @@ TRACK_FALSIFIERS: dict[str, str] = {
     "gct": "falsify_gct.py",
     "codesign": "falsify_codesign.py",
     "coupled": "falsify_coupled.py",
+    "multilink": "falsify_multilink.py",
 }
 
 
