@@ -1,17 +1,20 @@
 """1-command Modal CUDA GPU runner for `Robbyant/lingbot-map` audit, TUM-RGBD eval, and LoRA.
 
 Runs `scripts/audit_lingbot_gpu.py`, `scripts/eval_tum_rgbd.py`, or
-`scripts/finetune_lingbot_lora.py` on a Modal H100/A100 GPU with a persistent
-Volume caching the 4.63 GB `Robbyant/lingbot-map` checkpoint and TUM-RGBD data.
+`scripts/finetune_lingbot_lora.py` on a Modal H100 GPU with a persistent
+Volume caching the `robbyant/lingbot-map` (`lingbot-map.pt`) 1B checkpoint
+and TUM-RGBD RGB streams.
 
 Examples:
     modal run scripts/modal_lingbot_gpu.py --mode audit
-    modal run scripts/modal_lingbot_gpu.py --mode eval-tum --max-frames 1500
-    modal run scripts/modal_lingbot_gpu.py --mode finetune-lora --steps 2000
+    modal run scripts/modal_lingbot_gpu.py --mode eval-tum --max-frames 400
+    modal run scripts/modal_lingbot_gpu.py --mode finetune-lora --steps 150
+    modal run scripts/modal_lingbot_gpu.py --mode full-benchmark --max-frames 400 --steps 150
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -38,6 +41,8 @@ image = (
         "huggingface_hub",
         "timm",
         "safetensors",
+        "scipy",
+        "opencv-python-headless",
     )
     .add_local_file(REPO_ROOT / "lingbot_verified_patch.py", "/workspace/lingbot_verified_patch.py")
     .add_local_dir(REPO_ROOT / "scripts", "/workspace/scripts")
@@ -45,7 +50,7 @@ image = (
 
 CACHE_DIR = Path("/cache")
 LINGBOT_REPO = CACHE_DIR / "lingbot-map"
-CKPT_PATH = CACHE_DIR / "checkpoint.pt"
+CKPT_PATH = CACHE_DIR / "lingbot-map.pt"
 TUM_DIR = CACHE_DIR / "tum_rgbd"
 
 
@@ -68,7 +73,7 @@ def _ensure_lingbot_and_checkpoint(*, need_checkpoint: bool) -> None:
 
         downloaded = hf_hub_download(
             repo_id="robbyant/lingbot-map",
-            filename="checkpoint.pt",
+            filename="lingbot-map.pt",
             local_dir=str(CACHE_DIR),
         )
         if Path(downloaded) != CKPT_PATH:
@@ -85,13 +90,14 @@ def _ensure_lingbot_and_checkpoint(*, need_checkpoint: bool) -> None:
 def run_lingbot_job(
     mode: str = "audit",
     sequence: str = "freiburg3_long_office_household",
-    max_frames: int = 1500,
-    steps: int = 2000,
+    max_frames: int = 400,
+    steps: int = 150,
     rank: int = 16,
     use_spatial_rope: bool = False,
+    long_horizon_frames: int = 1040,
 ) -> str:
-    """Execute audit, TUM-RGBD evaluation, or frozen-backbone LoRA fine-tuning on H100."""
-    need_ckpt = mode in ("eval-tum", "finetune-lora")
+    """Execute audit, TUM-RGBD evaluation, LoRA fine-tuning, or full benchmark on H100."""
+    need_ckpt = mode in ("eval-tum", "finetune-lora", "full-benchmark")
     _ensure_lingbot_and_checkpoint(need_checkpoint=need_ckpt)
 
     if mode == "audit":
@@ -112,7 +118,7 @@ def run_lingbot_job(
         return out_path.read_text(encoding="utf-8")
 
     if mode == "eval-tum":
-        out_path = CACHE_DIR / f"tum_ab_{sequence}.json"
+        out_path = CACHE_DIR / f"tum_ab_{sequence}_{max_frames}.json"
         cmd = [
             "python",
             "/workspace/scripts/eval_tum_rgbd.py",
@@ -124,6 +130,8 @@ def run_lingbot_job(
             sequence,
             "--data-root",
             str(TUM_DIR),
+            "--start-frame",
+            "0",
             "--max-frames",
             str(max_frames),
             "--device",
@@ -139,6 +147,7 @@ def run_lingbot_job(
 
     if mode == "finetune-lora":
         adapter_path = CACHE_DIR / f"lingbot_verified_lora_r{rank}_s{steps}.pt"
+        summary_path = CACHE_DIR / f"lingbot_verified_lora_r{rank}_s{steps}.json"
         cmd = [
             "python",
             "/workspace/scripts/finetune_lingbot_lora.py",
@@ -150,6 +159,8 @@ def run_lingbot_job(
             sequence,
             "--data-root",
             str(TUM_DIR),
+            "--start-frame",
+            str(max_frames + 100),
             "--steps",
             str(steps),
             "--rank",
@@ -158,13 +169,121 @@ def run_lingbot_job(
             "cuda",
             "--output-adapter",
             str(adapter_path),
+            "--output-summary",
+            str(summary_path),
         ]
         subprocess.run(cmd, check=True)
         cache_vol.commit()
-        return f"Saved LoRA adapter to Modal volume at {adapter_path}\n"
+        return summary_path.read_text(encoding="utf-8")
+
+    if mode == "full-benchmark":
+        adapter_path = CACHE_DIR / f"lingbot_verified_lora_r{rank}_s{steps}.pt"
+        lora_summary_path = CACHE_DIR / f"lingbot_verified_lora_r{rank}_s{steps}.json"
+        eval_ab_path = CACHE_DIR / f"tum_abc_{sequence}_{max_frames}.json"
+        long_path = CACHE_DIR / f"tum_long_{sequence}_{long_horizon_frames}.json"
+
+        # 1. Frozen-backbone LoRA adaptation on disjoint training frames [max_frames+100 :]
+        subprocess.run(
+            [
+                "python",
+                "/workspace/scripts/finetune_lingbot_lora.py",
+                "--lingbot-repo",
+                str(LINGBOT_REPO),
+                "--checkpoint",
+                str(CKPT_PATH),
+                "--sequence",
+                sequence,
+                "--data-root",
+                str(TUM_DIR),
+                "--start-frame",
+                str(max_frames + 100),
+                "--steps",
+                str(steps),
+                "--rank",
+                str(rank),
+                "--device",
+                "cuda",
+                "--output-adapter",
+                str(adapter_path),
+                "--output-summary",
+                str(lora_summary_path),
+            ],
+            check=True,
+        )
+
+        # 2. Held-out A/B/C evaluation on frames [0 : max_frames]
+        subprocess.run(
+            [
+                "python",
+                "/workspace/scripts/eval_tum_rgbd.py",
+                "--lingbot-repo",
+                str(LINGBOT_REPO),
+                "--checkpoint",
+                str(CKPT_PATH),
+                "--sequence",
+                sequence,
+                "--data-root",
+                str(TUM_DIR),
+                "--start-frame",
+                "0",
+                "--max-frames",
+                str(max_frames),
+                "--lora-adapter",
+                str(adapter_path),
+                "--lora-rank",
+                str(rank),
+                "--device",
+                "cuda",
+                "--output",
+                str(eval_ab_path),
+            ],
+            check=True,
+        )
+
+        # 3. Long-horizon (>1024 frame) OOB crash vs. survival stress test
+        subprocess.run(
+            [
+                "python",
+                "/workspace/scripts/eval_tum_rgbd.py",
+                "--lingbot-repo",
+                str(LINGBOT_REPO),
+                "--checkpoint",
+                str(CKPT_PATH),
+                "--sequence",
+                sequence,
+                "--data-root",
+                str(TUM_DIR),
+                "--start-frame",
+                "0",
+                "--max-frames",
+                str(long_horizon_frames),
+                "--use-spatial-rope",
+                "--lora-adapter",
+                str(adapter_path),
+                "--lora-rank",
+                str(rank),
+                "--device",
+                "cuda",
+                "--output",
+                str(long_path),
+            ],
+            check=True,
+        )
+
+        combined = {
+            "lora_training": json.loads(lora_summary_path.read_text(encoding="utf-8")),
+            "heldout_tum_abc": json.loads(eval_ab_path.read_text(encoding="utf-8")),
+            "long_horizon_1040": json.loads(long_path.read_text(encoding="utf-8")),
+        }
+        out_path = CACHE_DIR / f"full_benchmark_{sequence}.json"
+        rendered = json.dumps(combined, indent=2) + "\n"
+        out_path.write_text(rendered, encoding="utf-8")
+        cache_vol.commit()
+        return rendered
 
     raise ValueError(
-        f"Unsupported mode {mode!r}; expected 'audit', 'eval-tum', or 'finetune-lora'."
+        f"Unsupported mode {mode!r}; expected 'audit', 'eval-tum', "
+        "'finetune-lora', or 'full-benchmark'."
     )
 
 
@@ -172,10 +291,11 @@ def run_lingbot_job(
 def main(
     mode: str = "audit",
     sequence: str = "freiburg3_long_office_household",
-    max_frames: int = 1500,
-    steps: int = 2000,
+    max_frames: int = 400,
+    steps: int = 150,
     rank: int = 16,
     use_spatial_rope: bool = False,
+    long_horizon_frames: int = 1040,
 ) -> None:
     result = run_lingbot_job.remote(
         mode=mode,
@@ -184,5 +304,6 @@ def main(
         steps=steps,
         rank=rank,
         use_spatial_rope=use_spatial_rope,
+        long_horizon_frames=long_horizon_frames,
     )
     print(result, end="")
