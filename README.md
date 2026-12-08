@@ -14,7 +14,8 @@ Local neuro-symbolic **Lean 4 + JAX** research gym for auditing the Geometric Co
 - [falsify_gct.py](falsify_gct.py) — Continuous-parameter JAX trajectory falsifier and `jax.vmap` Red-Team counterexample searcher (`--adversarial`, `--red-team`).
 - [falsify_codesign.py](falsify_codesign.py) — Vectorized JAX closed-loop stance-recovery rollout evaluator scoring Cost of Transport and recovery basin across payload/friction perturbations.
 - [falsify_coupled.py](falsify_coupled.py) — Vectorized two-way coupled JAX evaluator where robot sway sets GCT camera parallax and GCT pose drift feeds back into active control (while passive tendons stay drift-immune).
-- [paper_report.py](paper_report.py) — Reproducible Markdown/JSON paper evidence exporter (verified Lean theorem inventory, 7-way Red-Team GCT ablation table, and multi-track MAP-Elites archive summary).
+- [benchmark_gct_attention.py](benchmark_gct_attention.py) — Real differentiable JAX Q/K/V attention, rotary positional embedding (RoPE), and `jax.grad` micro-benchmarks measuring all four `gct.pdf` gaps and our fixes on tensor operations.
+- [paper_report.py](paper_report.py) — Reproducible Markdown/JSON paper evidence exporter (verified Lean theorem inventory, 7-way Red-Team GCT ablation table, multi-track MAP-Elites archive summary, and real JAX tensor micro-benchmarks).
 - [lean_worker.py](lean_worker.py) — Cached `LEAN_PATH` + direct `lean` invocation, `maxHeartbeats` bounding, and persistent `lean --server` LSP verifier pool (~260 ms warm checks).
 - [jax_worker.py](jax_worker.py) — Persistent warm JAX evaluator worker pool with disk XLA cache (`.jax_cache/`, ~6–115 ms warm checks).
 - [verify.py](verify.py) — Hard verification and anti-cheat gates (comment-aware static audit, SHA-256 axiom integrity check, warm Lean LSP / direct Lean kernel check, warm JAX runner).
@@ -97,3 +98,7 @@ Implemented Python + Lean 4 throughput optimizations:
 - **Orchestrator concurrency & scheduling:** Decoupled high-concurrency async I/O workers (`--workers`, default `8`) with a local CPU semaphore (`--local-workers`), tiered Flash/Pro proposer scheduling (`--pro-ratio`, default `0.2` with automatic Flash fallback on Pro timeouts), and fast JAX pre-screening before spending Lean proof-repair rounds on physically falsified candidates.
 - **Warm JAX verification (`jax_worker.py`):** Persistent worker pool + `.jax_cache/` XLA compilation cache (~6 ms Co-Design adversarial / ~115 ms GCT 128-corner Red-Team once warm).
 - **Warm Lean 4 verification (`lean_worker.py` + Lean 4.36 `module` system):** Cached `LEAN_PATH` + direct `lean` binary invocation, persistent `lean --server` LSP verifier pool (~260 ms warm checks vs. ~4–8s cold `lake env lean`), `maxHeartbeats` tactic bounds, and Lean 4.36 `module` headers across all axiom libraries.
+
+## Acknowledgments
+
+Thanks to the [Marin](https://marin.io) team for providing free inference (`kimi-k3.1-pro-abliterated` and `deepseek-v4.1-flash-1017` via `fabric.marin.io`) that powered the multi-agent discovery and Lean 4 proof-repair sweeps in this project.

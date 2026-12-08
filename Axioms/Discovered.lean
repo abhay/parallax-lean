@@ -156,3 +156,149 @@ def candidateCertificate : LyapunovCertificate where
 end Discovered.CodesignUltraHighCompliant
 
 end
+
+@[expose] public section
+
+-- Promoted from niche codesign:ultra:medium:compliant (step 261, score=49.92): EXPLORE Substitute/Crossover basin jump from codesign:ultra:high:compliant into codesign:ultra:medium:compliant: replace the compact 1.5 kg, 0.5 m, 0.2 inertia link with a medium-scale 2.0 kg, 0.6 m, 0.35 inertia link; soften the parallel tendon from k_t=3.0 to k_t=2.0 while increasing c_t to 0.325; and crossover to a stiffer, more damped PD/energy-shaping controller with kp=13.5, kd=3.5, energy_shaping_gain=0.5, backed by a 24 N m actuator. The falsifiable prediction is that the medium link retains compliant passive storage without losing the verified effective-stiffness margin: k_t+kp=15.5 exceeds 1.25*mass*9.81*length=14.715. Along the scalar inertial closed loop, the coupled kinetic-plus-elastic energy is nonnegative and its exact power is -(c_t+kd)*qdot^2, hence nonpositive; this is a two-state morphology/tendon/controller certificate, not an uncoupled scalar norm lemma. A nonzero perturbed state with 0.01 rad position error and 0.1 rad/s velocity also has a certified closed-loop torque inside the speed-dependent actuator envelope. JAX falsification targets zero friction violations, recovery above 0.90, maximum torque ratio below 0.65, and preservation of low transport cost under the bolder morphology and tendon substitution.
+namespace Discovered.CodesignUltraMediumCompliant
+
+open CoDesign
+
+/-- Exact medium-scale rigid-link morphology used by the simulator. -/
+def mass : ℝ := 2.0
+def length : ℝ := 0.6
+def inertia : ℝ := 0.35
+
+/-- Compliant parallel tendon. -/
+def k_t : ℝ := 2.0
+def c_t : ℝ := 0.325
+def q0 : ℝ := 0.0
+
+/-- Actuator torque-speed envelope. -/
+def tau_max : ℝ := 24.0
+def omega_max : ℝ := 12.0
+
+/-- Contact and closed-loop controller parameters. -/
+def mu : ℝ := 0.8
+def kp : ℝ := 13.5
+def kd : ℝ := 3.5
+def energy_shaping_gain : ℝ := 0.5
+
+def candidateLink : RigidBodyLink where
+  inertia := inertia
+  length := length
+  mass := mass
+  h_inertia := by norm_num [inertia]
+  h_length := by norm_num [length]
+  h_mass := by norm_num [mass]
+
+def candidateTendon : ElasticTendon where
+  k_t := k_t
+  c_t := c_t
+  q0 := q0
+  h_k := by norm_num [k_t]
+  h_c := by norm_num [c_t]
+
+def candidateActuator : ActuatorEnvelope where
+  tau_max := tau_max
+  omega_max := omega_max
+  h_tau := by norm_num [tau_max]
+  h_omega := by norm_num [omega_max]
+
+def candidateZeroContact : ContactForce where
+  f_n := 0
+  f_t := 0
+  mu := mu
+  h_mu := by norm_num [mu]
+
+/-- PD motor torque about the tendon equilibrium. -/
+def pdTorque (q qdot : ℝ) : ℝ :=
+  -kp * (q - q0) - kd * qdot
+
+/-- Total passive-plus-PD joint torque. -/
+noncomputable def closedLoopTorque (q qdot : ℝ) : ℝ :=
+  passiveTorque candidateTendon q qdot + pdTorque q qdot
+
+/-- Kinetic and effective elastic energy in position error and velocity. -/
+noncomputable def coupledEnergy (e d : ℝ) : ℝ :=
+  (inertia / 2) * (d * d) + ((k_t + kp) / 2) * (e * e)
+
+/-- Power along acceleration a, namely the derivative of coupledEnergy. -/
+def coupledEnergyRate (e d a : ℝ) : ℝ :=
+  inertia * d * a + (k_t + kp) * e * d
+
+theorem candidate_effective_stiffness_margin :
+    k_t + kp > 1.25 * mass * 9.81 * length := by
+  norm_num [k_t, kp, mass, length]
+
+theorem candidate_stiffness_margin_positive :
+    0 < k_t + kp - 1.25 * mass * 9.81 * length := by
+  norm_num [k_t, kp, mass, length]
+
+theorem candidate_controller_gains_positive :
+    0 < kp ∧ 0 < kd ∧ 0 < energy_shaping_gain := by
+  norm_num [kp, kd, energy_shaping_gain]
+
+theorem candidate_passiveTorque_at_equilibrium :
+    passiveTorque candidateTendon candidateTendon.q0 0 = 0 := by
+  exact passiveTorque_at_equilibrium candidateTendon
+
+theorem candidate_actuator_feasible_at_rest :
+    withinActuatorEnvelope candidateActuator 0 0 := by
+  unfold withinActuatorEnvelope
+  simp only [abs_zero, zero_div, sub_zero, mul_one]
+  exact le_of_lt candidateActuator.h_tau
+
+theorem candidate_zero_contact_in_friction_cone :
+    inFrictionCone candidateZeroContact := by
+  constructor
+  · norm_num [candidateZeroContact]
+  · norm_num [candidateZeroContact]
+
+theorem candidate_coupledEnergy_nonneg (e d : ℝ) :
+    0 ≤ coupledEnergy e d := by
+  unfold coupledEnergy
+  have hi : 0 ≤ inertia := by norm_num [inertia]
+  have hk : 0 ≤ k_t + kp := by norm_num [k_t, kp]
+  exact add_nonneg
+    (mul_nonneg (div_nonneg hi (by norm_num)) (mul_self_nonneg d))
+    (mul_nonneg (div_nonneg hk (by norm_num)) (mul_self_nonneg e))
+
+/-- The inertial passive-plus-PD dynamics dissipate the coupled energy. -/
+theorem candidate_coupledEnergyRate_eq (e d a : ℝ)
+    (h_dynamics : inertia * a =
+      passiveTorque candidateTendon (q0 + e) d - kp * e - kd * d) :
+    coupledEnergyRate e d a = -(c_t + kd) * d * d := by
+  unfold coupledEnergyRate
+  calc
+    inertia * d * a + (k_t + kp) * e * d =
+        d * (inertia * a) + (k_t + kp) * e * d := by ring
+    _ = d * (passiveTorque candidateTendon (q0 + e) d - kp * e - kd * d) +
+        (k_t + kp) * e * d := by rw [h_dynamics]
+    _ = -(c_t + kd) * d * d := by
+      simp only [passiveTorque, candidateTendon]
+      ring
+
+theorem candidate_coupledEnergyRate_nonpos (e d a : ℝ)
+    (h_dynamics : inertia * a =
+      passiveTorque candidateTendon (q0 + e) d - kp * e - kd * d) :
+    coupledEnergyRate e d a ≤ 0 := by
+  rw [candidate_coupledEnergyRate_eq e d a h_dynamics]
+  have hc : 0 ≤ c_t + kd := by norm_num [c_t, kd]
+  have hp : 0 ≤ (c_t + kd) * (d * d) :=
+    mul_nonneg hc (mul_self_nonneg d)
+  have heq : -(c_t + kd) * d * d = -((c_t + kd) * (d * d)) := by ring
+  rw [heq]
+  exact neg_nonpos.mpr hp
+
+/-- A genuinely nonzero perturbed state remains inside the actuator envelope. -/
+theorem candidate_nonzero_perturbation_within_envelope :
+    withinActuatorEnvelope candidateActuator
+      (closedLoopTorque (q0 + 0.01) 0.1) 0.1 := by
+  norm_num [withinActuatorEnvelope, closedLoopTorque, pdTorque,
+    passiveTorque, candidateActuator, candidateTendon,
+    kp, kd, k_t, c_t, q0, tau_max, omega_max]
+
+end Discovered.CodesignUltraMediumCompliant
+
+end

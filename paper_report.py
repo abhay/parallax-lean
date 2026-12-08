@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from archive import MAPElitesArchive
+from benchmark_gct_attention import format_benchmarks_markdown, run_all_benchmarks
 from falsify_gct import run_red_team_search
 from verify import audit_lean_source, strip_lean_comments
 
@@ -185,17 +186,24 @@ def collect_archive_summary(archive_path: Path) -> dict[str, list[dict[str, Any]
     return ordered
 
 
-def build_paper_evidence_payload(workspace: Path = DEFAULT_WORKSPACE) -> dict[str, Any]:
-    """Collect the structured theorem inventory, GCT ablation matrix, and archive summary."""
+def build_paper_evidence_payload(
+    workspace: Path = DEFAULT_WORKSPACE,
+    *,
+    include_benchmarks: bool = True,
+) -> dict[str, Any]:
+    """Collect verified theorems, GCT ablations, archive summary, and JAX tensor benchmarks."""
     lean_paths = [workspace / rel for rel in DEFAULT_LEAN_FILES if (workspace / rel).exists()]
     theorems = extract_verified_theorems(lean_paths, base_dir=workspace)
     ablations = run_gct_ablation_matrix(archive_path=workspace / "archive.db")
     archive_summary = collect_archive_summary(workspace / "archive.db")
-    return {
+    payload: dict[str, Any] = {
         "theorems": theorems,
         "ablations": ablations,
         "archive": archive_summary,
     }
+    if include_benchmarks:
+        payload["benchmarks"] = run_all_benchmarks()
+    return payload
 
 
 def _format_markdown_from_payload(payload: dict[str, Any]) -> str:
@@ -264,6 +272,20 @@ def _format_markdown_from_payload(payload: dict[str, Any]) -> str:
                         f"| {elite['ate_meters']:.4f} | {elite['max_kv_tokens']:,} "
                         f"| {elite['flops_giga']:.2f} |"
                     )
+            elif track == "coupled":
+                lines.append(
+                    "| Niche | Step | Score | ATE (m) | Max KV Tokens | CoT | Recovery Rate |"
+                )
+                lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+                for elite in elites:
+                    sim = elite["sim_result"]
+                    cot = sim.get("cost_of_transport", "n/a")
+                    rec = sim.get("recovery_rate", "n/a")
+                    lines.append(
+                        f"| `{elite['niche_key']}` | {elite['step_id']} | {elite['score']:.4f} "
+                        f"| {elite['ate_meters']:.4f} | {elite['max_kv_tokens']:,} "
+                        f"| {cot} | {rec} |"
+                    )
             else:
                 lines.append("| Niche | Step | Score | ATE (m) | Max KV Tokens | Metrics |")
                 lines.append("| --- | ---: | ---: | ---: | ---: | --- |")
@@ -276,12 +298,27 @@ def _format_markdown_from_payload(payload: dict[str, Any]) -> str:
                     )
             lines.append("")
 
+    benchmarks = payload.get("benchmarks")
+    if benchmarks is not None:
+        lines.extend(
+            [
+                "## 4. Real JAX Q/K/V, RoPE & Gradient Micro-Benchmarks",
+                "",
+                format_benchmarks_markdown(benchmarks).rstrip(),
+                "",
+            ]
+        )
+
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_paper_evidence_markdown(workspace: Path = DEFAULT_WORKSPACE) -> str:
+def build_paper_evidence_markdown(
+    workspace: Path = DEFAULT_WORKSPACE,
+    *,
+    include_benchmarks: bool = True,
+) -> str:
     """Build a complete Markdown evidence report for the given workspace."""
-    payload = build_paper_evidence_payload(workspace)
+    payload = build_paper_evidence_payload(workspace, include_benchmarks=include_benchmarks)
     return _format_markdown_from_payload(payload)
 
 
@@ -307,12 +344,26 @@ def main(argv: list[str] | None = None) -> int:
         dest="as_json",
         help="Emit structured JSON instead of Markdown.",
     )
+    parser.add_argument(
+        "--no-benchmarks",
+        action="store_true",
+        help="Skip real JAX Q/K/V RoPE & gradient micro-benchmarks.",
+    )
     args = parser.parse_args(argv)
+    include_benchmarks = not args.no_benchmarks
 
     if args.as_json:
-        rendered = json.dumps(build_paper_evidence_payload(args.workspace), indent=2) + "\n"
+        rendered = (
+            json.dumps(
+                build_paper_evidence_payload(args.workspace, include_benchmarks=include_benchmarks),
+                indent=2,
+            )
+            + "\n"
+        )
     else:
-        rendered = build_paper_evidence_markdown(args.workspace)
+        rendered = build_paper_evidence_markdown(
+            args.workspace, include_benchmarks=include_benchmarks
+        )
 
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
