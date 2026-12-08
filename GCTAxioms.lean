@@ -1,7 +1,11 @@
-import Mathlib.Basic.Real.Basic
-import Mathlib.Data.Nat.Basic
-import Mathlib.Tactic.Linarith
-import Mathlib.Tactic.Ring
+module
+
+public import Mathlib.Basic.Real.Basic
+public import Mathlib.Data.Nat.Basic
+public import Mathlib.Tactic.Linarith
+public import Mathlib.Tactic.Ring
+
+@[expose] public section
 
 namespace GCTRobotics
 
@@ -83,3 +87,5 @@ theorem scale_gradient_amplification (err : ℝ) (a : AnchorScale)
   exact (lt_div_iff₀ (a.h_pos.trans_le a.h_valid)).mpr (by nlinarith)
 
 end GCTRobotics
+
+end

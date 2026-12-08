@@ -11,10 +11,12 @@ Local neuro-symbolic **Lean 4 + JAX** research gym for auditing the Geometric Co
 - [lean_extract.py](lean_extract.py) — Authoritative Lean↔JAX parameter extractor and config reconciler (Lean constants override proposed `sim_config` values).
 - [falsify_gct.py](falsify_gct.py) — Continuous-parameter JAX trajectory falsifier and `jax.vmap` Red-Team counterexample searcher (`--adversarial`, `--red-team`).
 - [falsify_codesign.py](falsify_codesign.py) — Vectorized JAX closed-loop stance-recovery rollout evaluator scoring Cost of Transport and recovery basin across payload/friction perturbations.
-- [verify.py](verify.py) — Hard verification and anti-cheat gates (comment-aware static audit, SHA-256 axiom integrity check, `lake env lean` kernel check, isolated JAX runner).
-- [archive.py](archive.py) — Multi-track SQLite MAP-Elites Quality-Diversity archive (`gct` and `codesign` behavioral grids).
-- [providers.py](providers.py) — Provider configs (`marin`, `inference`) with automatic role splitting across available models (secrets live in `.env`).
-- [orchestrator.py](orchestrator.py) — Parallel async multi-track orchestrator (`--workers N`, `--track`, `--red-team`) routing LLM providers to Lean 4, JAX, `archive.db`, and `ledger.jsonl`.
+- [lean_worker.py](lean_worker.py) — Cached `LEAN_PATH` + direct `lean` invocation, `maxHeartbeats` bounding, and persistent `lean --server` LSP verifier pool (~260 ms warm checks).
+- [jax_worker.py](jax_worker.py) — Persistent warm JAX evaluator worker pool with disk XLA cache (`.jax_cache/`, ~6–115 ms warm checks).
+- [verify.py](verify.py) — Hard verification and anti-cheat gates (comment-aware static audit, SHA-256 axiom integrity check, warm Lean LSP / direct Lean kernel check, warm JAX runner).
+- [archive.py](archive.py) — Multi-track SQLite MAP-Elites Quality-Diversity archive (`gct` and `codesign` behavioral grids, WAL-enabled for multi-process runs).
+- [providers.py](providers.py) — Provider configs (`marin`, `inference`) with automatic role splitting and tiered Pro/Flash scheduling (secrets live in `.env`).
+- [orchestrator.py](orchestrator.py) — Parallel async multi-track orchestrator (`--workers`, `--local-workers`, `--pro-ratio`, `--track`, `--red-team`, JAX pre-screening) routing LLM providers to Lean 4, JAX, `archive.db`, and `ledger.jsonl`.
 - [promote.py](promote.py) — Meta-Supervisor review and safe Lean promotion utility into [Axioms/Discovered.lean](Axioms/Discovered.lean).
 - [ANTIGRAVITY.md](ANTIGRAVITY.md) — Meta-Supervisor operating protocol.
 
@@ -73,3 +75,16 @@ uv run ruff check .
 uv run ruff format --check .
 uv run pytest
 ```
+
+## Performance & Future Optimizations
+
+Wall-clock time per step is dominated by LLM inference (~85%), followed by cold Lean 4 import loading (~10–15%; the C++ kernel itself takes <50 ms) and cold JAX JIT startup when spawned per step. Python orchestration glue (`asyncio`, JSON, SQLite, static audit) is <5 ms/step (<0.01%), so rewriting the driver in Rust is intentionally deferred unless future phases require:
+
+- High-throughput non-differentiable CPU contact physics outside JAX/XLA (e.g., millions of hybrid-impact rollouts where XLA dispatch overhead dominates and `jax.grad` is not needed).
+- Multi-node / 1,000+ worker orchestration where Python process memory or GIL contention becomes measurable.
+
+Implemented Python + Lean 4 throughput optimizations:
+
+- **Orchestrator concurrency & scheduling:** Decoupled high-concurrency async I/O workers (`--workers`, default `8`) with a local CPU semaphore (`--local-workers`), tiered Flash/Pro proposer scheduling (`--pro-ratio`, default `0.2` with automatic Flash fallback on Pro timeouts), and fast JAX pre-screening before spending Lean proof-repair rounds on physically falsified candidates.
+- **Warm JAX verification (`jax_worker.py`):** Persistent worker pool + `.jax_cache/` XLA compilation cache (~6 ms Co-Design adversarial / ~115 ms GCT 128-corner Red-Team once warm).
+- **Warm Lean 4 verification (`lean_worker.py` + Lean 4.36 `module` system):** Cached `LEAN_PATH` + direct `lean` binary invocation, persistent `lean --server` LSP verifier pool (~260 ms warm checks vs. ~4–8s cold `lake env lean`), `maxHeartbeats` tactic bounds, and Lean 4.36 `module` headers across all axiom libraries.

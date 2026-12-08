@@ -8,7 +8,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from jax_worker import JaxWorkerPool
+    from lean_worker import LeanVerifierPool
 
 IMMUTABLE_AXIOM_FILES: tuple[str, ...] = (
     "GCTAxioms.lean",
@@ -131,8 +135,9 @@ def run_lean_check(
     *,
     expected_axiom_hashes: dict[str, str] | None = None,
     timeout_s: int = 45,
+    lean_pool: LeanVerifierPool | None = None,
 ) -> tuple[bool, str]:
-    """Execute Gate 1 (static audit + axiom integrity) and Gate 2 (`lake env lean`)."""
+    """Execute Gate 1 (static audit + axiom integrity) and Gate 2 (warm LSP or direct Lean)."""
     if expected_axiom_hashes is not None:
         ok_axioms, msg_axioms = verify_axiom_integrity(workspace, expected_axiom_hashes)
         if not ok_axioms:
@@ -142,9 +147,23 @@ def run_lean_check(
     if not candidate_path.exists():
         return False, f"AUDIT_FAIL: '{candidate_rel}' does not exist."
 
-    ok_audit, msg_audit = audit_lean_source(candidate_path.read_text(encoding="utf-8"))
+    source = candidate_path.read_text(encoding="utf-8")
+    ok_audit, msg_audit = audit_lean_source(source)
     if not ok_audit:
         return False, msg_audit
+
+    if lean_pool is not None:
+        return lean_pool.check_source(
+            source,
+            fallback_path=candidate_path,
+            timeout_s=float(timeout_s),
+        )
+
+    from lean_worker import run_direct_lean
+
+    ok, diag = run_direct_lean(candidate_path, workspace, timeout_s=float(timeout_s))
+    if ok or not diag.startswith("Failed to resolve LEAN_PATH"):
+        return ok, diag
 
     try:
         proc = subprocess.run(
@@ -176,11 +195,21 @@ def run_jax_falsifier(
     track: str = "gct",
     red_team: bool = False,
     timeout_s: int = 60,
+    jax_pool: JaxWorkerPool | None = None,
 ) -> dict[str, Any]:
-    """Execute Gate 3: isolated JAX falsification subprocess."""
+    """Execute Gate 3: warm JAX worker pool or isolated JAX falsification subprocess."""
     if track not in TRACK_FALSIFIERS:
         raise ValueError(
             f"Unsupported track {track!r}; expected one of {sorted(TRACK_FALSIFIERS)}."
+        )
+
+    if jax_pool is not None:
+        return jax_pool.evaluate(
+            sim_cfg,
+            track=track,
+            adversarial=adversarial,
+            red_team=red_team,
+            timeout_s=float(timeout_s),
         )
 
     cmd = [sys.executable, str(workspace / TRACK_FALSIFIERS[track])]

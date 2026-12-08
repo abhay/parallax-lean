@@ -228,8 +228,9 @@ def test_run_loop_concurrent_workers_isolate_scratch_and_serialize_state(
     entries = asyncio.run(run_loop(cfg))
     assert fake_client.closed is True
     assert barrier_passed is True
-    assert set(seen_candidates) == {"Candidate_w0.lean", "Candidate_w1.lean"}
-    assert list(workspace.glob("Candidate_w*.lean")) == []
+    assert {Path(name).stem.split("_")[-1] for name in seen_candidates} == {"w0", "w1"}
+    assert all(name.startswith("Candidate_gct_") for name in seen_candidates)
+    assert list(workspace.glob("Candidate_*.lean")) == []
 
     assert [e["step"] for e in entries] == [1, 2, 3, 4]
     assert all(e["status"] == "VERIFIED" for e in entries)
@@ -288,7 +289,8 @@ def test_step_iteration_codesign_track_routes_axioms_and_reconciles_params(
         expected_axiom_hashes: dict[str, str] | None = None,
         timeout_s: int = 45,
     ) -> tuple[bool, str]:
-        assert candidate_rel == "Candidate_w3.lean"
+        assert candidate_rel.startswith("Candidate_codesign_")
+        assert candidate_rel.endswith("_w3.lean")
         return True, ""
 
     def _fake_jax_falsifier(
@@ -359,7 +361,7 @@ def test_step_iteration_codesign_track_routes_axioms_and_reconciles_params(
     assert entry["niche"] == "codesign:ultra:high:compliant"
     assert entry["param_mismatches"] == ["k_t: proposed=0.0 overridden by lean=15.0"]
     assert "def k_t" in (workspace / "CoDesignCandidate.lean").read_text(encoding="utf-8")
-    assert not (workspace / "Candidate_w3.lean").exists()
+    assert list(workspace.glob("Candidate_codesign_*.lean")) == []
 
 
 def test_parse_args_and_jax_falsifier_track_routing(
@@ -404,3 +406,148 @@ def test_parse_args_and_jax_falsifier_track_routing(
     assert captured_cmds[2][1].endswith("falsify_codesign.py")
     assert "--adversarial" in captured_cmds[2]
     assert "--red-team" not in captured_cmds[2]
+
+
+def test_tiered_proposer_scheduling_and_jax_pre_screen_skips_lean(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    multi = ProviderSpec(
+        base_url="https://example.test/v1",
+        api_key_env="TEST_KEY",
+        models=(ModelSpec(id="arch-pro", tier="pro"), ModelSpec(id="proof-flash", tier="flash")),
+    )
+    selected = [multi.select_proposer_for_step(step, pro_ratio=0.2) for step in range(1, 7)]
+    assert selected == [
+        ("arch-pro", "proof-flash"),
+        ("proof-flash", None),
+        ("proof-flash", None),
+        ("proof-flash", None),
+        ("proof-flash", None),
+        ("arch-pro", "proof-flash"),
+    ]
+
+    workspace = _make_workspace(tmp_path)
+    proposal = {
+        "hypothesis": "physically failing candidate",
+        "lean_code": "import GCTAxioms\ntheorem t : True := trivial\n",
+        "sim_config": {},
+    }
+    client = _FakeClient([proposal])
+
+    lean_called = False
+
+    def _fail_if_lean_called(*args: Any, **kwargs: Any) -> tuple[bool, str]:
+        nonlocal lean_called
+        lean_called = True
+        return True, ""
+
+    def _failing_jax(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "passed": False,
+            "score": 0.0,
+            "ate_meters": 50.0,
+            "max_kv_tokens": 96_000,
+            "flops_giga": 1.0,
+        }
+
+    monkeypatch.setattr(orchestrator, "run_lean_check", _fail_if_lean_called)
+    monkeypatch.setattr(orchestrator, "run_jax_falsifier", _failing_jax)
+
+    cfg = OrchestratorConfig(
+        workspace=workspace,
+        provider="marin",
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        proposer_model="proposer",
+        prover_model="prover",
+        steps=1,
+        jax_first=True,
+        use_warm_workers=False,
+    )
+    archive = MAPElitesArchive(workspace / "archive.db")
+    entry = asyncio.run(
+        step_iteration(
+            step_id=1,
+            cfg=cfg,
+            client=client,  # type: ignore[arg-type]
+            archive=archive,
+            axiom_hashes={},
+        )
+    )
+    assert lean_called is False
+    assert entry["status"] == "FALSIFIED_IN_SIM"
+    assert entry["pre_screened"] is True
+
+
+def test_proposer_timeout_falls_back_to_flash_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    seen_models: list[str] = []
+
+    class _TimeoutThenSuccessCompletions:
+        async def create(
+            self,
+            *,
+            model: str,
+            messages: list[dict[str, str]],
+            response_format: dict[str, str] | None = None,
+        ) -> Any:
+            seen_models.append(model)
+            if len(seen_models) == 1:
+                raise TimeoutError("pro model timed out")
+            payload = {
+                "hypothesis": "fallback flash success",
+                "lean_code": "import GCTAxioms\ntheorem ok : True := trivial\n",
+                "sim_config": {"bounded_memory": True},
+            }
+            return types.SimpleNamespace(
+                choices=[
+                    types.SimpleNamespace(
+                        message=types.SimpleNamespace(content=json.dumps(payload))
+                    )
+                ]
+            )
+
+    fake_client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=_TimeoutThenSuccessCompletions())
+    )
+    monkeypatch.setattr(orchestrator, "run_lean_check", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(
+        orchestrator,
+        "run_jax_falsifier",
+        lambda *a, **kw: {
+            "passed": True,
+            "score": 15.0,
+            "ate_meters": 0.4,
+            "max_kv_tokens": 35_000,
+            "flops_giga": 0.3,
+        },
+    )
+
+    cfg = OrchestratorConfig(
+        workspace=workspace,
+        provider="marin",
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        proposer_model="kimi-k3.1-pro-abliterated",
+        prover_model="deepseek-v4.1-flash-1017",
+        steps=1,
+        pro_ratio=1.0,
+        use_warm_workers=False,
+    )
+    archive = MAPElitesArchive(workspace / "archive.db")
+    entry = asyncio.run(
+        step_iteration(
+            step_id=1,
+            cfg=cfg,
+            client=fake_client,  # type: ignore[arg-type]
+            archive=archive,
+            axiom_hashes={},
+        )
+    )
+    assert seen_models == ["kimi-k3.1-pro-abliterated", "deepseek-v4.1-flash-1017"]
+    assert entry["status"] == "VERIFIED"
+    assert entry["proposer_model"] == "deepseek-v4.1-flash-1017"

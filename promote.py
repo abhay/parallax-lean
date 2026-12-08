@@ -161,8 +161,14 @@ def run_discovered_lean_check(
     *,
     timeout_s: int = 60,
 ) -> tuple[bool, str]:
-    """Compile `Axioms/Discovered.lean` using `lake env lean`."""
+    """Compile `Axioms/Discovered.lean` using cached direct `lean` (with `lake env` fallback)."""
     discovered_path = workspace / discovered_rel
+    from lean_worker import run_direct_lean
+
+    ok, diag = run_direct_lean(discovered_path, workspace, timeout_s=float(timeout_s))
+    if ok or not diag.startswith("Failed to resolve LEAN_PATH"):
+        return ok, diag
+
     try:
         proc = subprocess.run(
             ["lake", "env", "lean", str(discovered_path)],
@@ -281,7 +287,11 @@ def promote_niche(
             dry_run=True,
         )
 
-    updated_source = original_source.rstrip() + "\n\n" + lean_block + "\n"
+    if original_source.lstrip().startswith("module"):
+        appended_block = f"@[expose] public section\n\n{lean_block}\n\nend"
+    else:
+        appended_block = lean_block
+    updated_source = original_source.rstrip() + "\n\n" + appended_block + "\n"
     discovered_path.write_text(updated_source, encoding="utf-8")
     try:
         lean_ok, diag = run_discovered_lean_check(

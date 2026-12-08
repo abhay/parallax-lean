@@ -7,15 +7,23 @@ import asyncio
 import json
 import os
 import re
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from openai import AsyncOpenAI, BadRequestError
+from openai import APITimeoutError, AsyncOpenAI, BadRequestError
 
 from archive import MAPElitesArchive
 from providers import DEFAULT_PROVIDER, PROVIDERS, ProviderSpec
-from verify import compute_axiom_hashes, run_jax_falsifier, run_lean_check
+from verify import audit_lean_source, compute_axiom_hashes, run_jax_falsifier, run_lean_check
+
+if TYPE_CHECKING:
+    from jax_worker import JaxWorkerPool
+    from lean_worker import LeanVerifierPool
+
+_DEFAULT_RUN_LEAN_CHECK = run_lean_check
+_DEFAULT_RUN_JAX_FALSIFIER = run_jax_falsifier
 
 PROPOSER_SYSTEM_PROMPT = (
     "You are a formal robotics & 3D vision architect working on the Geometric Context Transformer "
@@ -110,6 +118,9 @@ DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
 }
 
 
+DEFAULT_LOCAL_WORKERS = min(4, os.cpu_count() or 4)
+
+
 @dataclass(frozen=True)
 class OrchestratorConfig:
     workspace: Path
@@ -122,7 +133,12 @@ class OrchestratorConfig:
     repair_rounds: int = 4
     adversarial: bool = False
     track: str = "gct"
-    workers: int = 1
+    workers: int = 8
+    local_workers: int = DEFAULT_LOCAL_WORKERS
+    pro_ratio: float = 0.2
+    proposer_override: str | None = None
+    jax_first: bool = True
+    use_warm_workers: bool = True
     red_team: bool = False
 
 
@@ -233,21 +249,83 @@ async def _request_proposal(
     client: AsyncOpenAI,
     model: str,
     messages: list[dict[str, str]],
-) -> dict[str, Any]:
-    """Call Proposer with JSON mode, falling back if the endpoint rejects response_format."""
+    *,
+    fallback_model: str | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Call Proposer with JSON mode, falling back on unsupported response_format or timeout."""
+
+    async def _call(target_model: str) -> dict[str, Any]:
+        try:
+            resp = await client.chat.completions.create(
+                model=target_model,
+                response_format={"type": "json_object"},
+                messages=messages,  # type: ignore[arg-type]
+            )
+        except BadRequestError:
+            resp = await client.chat.completions.create(
+                model=target_model,
+                messages=messages,  # type: ignore[arg-type]
+            )
+        content = resp.choices[0].message.content or ""
+        return extract_json_object(content)
+
     try:
-        resp = await client.chat.completions.create(
-            model=model,
-            response_format={"type": "json_object"},
-            messages=messages,  # type: ignore[arg-type]
-        )
-    except BadRequestError:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,  # type: ignore[arg-type]
-        )
-    content = resp.choices[0].message.content or ""
-    return extract_json_object(content)
+        return await _call(model), model
+    except (APITimeoutError, TimeoutError):
+        if fallback_model and fallback_model != model:
+            return await _call(fallback_model), fallback_model
+        raise
+
+
+def _select_step_proposer(cfg: OrchestratorConfig, step_id: int) -> tuple[str, str | None]:
+    spec = PROVIDERS.get(cfg.provider)
+    if spec is None:
+        return cfg.proposer_model, None
+    return spec.select_proposer_for_step(
+        step_id,
+        pro_ratio=cfg.pro_ratio,
+        proposer_override=cfg.proposer_override,
+    )
+
+
+async def _run_lean_gate(
+    workspace: Path,
+    scratch_rel: str,
+    axiom_hashes: dict[str, str],
+    *,
+    local_sem: asyncio.Semaphore | None,
+    lean_pool: LeanVerifierPool | None,
+) -> tuple[bool, str]:
+    kwargs: dict[str, Any] = {"expected_axiom_hashes": axiom_hashes}
+    if lean_pool is not None:
+        kwargs["lean_pool"] = lean_pool
+    if local_sem is None:
+        return await asyncio.to_thread(run_lean_check, workspace, scratch_rel, **kwargs)
+    async with local_sem:
+        return await asyncio.to_thread(run_lean_check, workspace, scratch_rel, **kwargs)
+
+
+async def _run_jax_gate(
+    sim_cfg: dict[str, Any],
+    workspace: Path,
+    *,
+    adversarial: bool,
+    track: str,
+    red_team: bool,
+    local_sem: asyncio.Semaphore | None,
+    jax_pool: JaxWorkerPool | None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "adversarial": adversarial,
+        "track": track,
+        "red_team": red_team,
+    }
+    if jax_pool is not None:
+        kwargs["jax_pool"] = jax_pool
+    if local_sem is None:
+        return await asyncio.to_thread(run_jax_falsifier, sim_cfg, workspace, **kwargs)
+    async with local_sem:
+        return await asyncio.to_thread(run_jax_falsifier, sim_cfg, workspace, **kwargs)
 
 
 async def step_iteration(
@@ -259,13 +337,16 @@ async def step_iteration(
     *,
     worker_id: int = 0,
     state_lock: asyncio.Lock | None = None,
+    local_sem: asyncio.Semaphore | None = None,
+    lean_pool: LeanVerifierPool | None = None,
+    jax_pool: JaxWorkerPool | None = None,
 ) -> dict[str, Any]:
     workspace = cfg.workspace
     track_spec = get_track_spec(cfg.track)
     lock = state_lock or asyncio.Lock()
     ledger_path = workspace / "ledger.jsonl"
     winner_path = workspace / track_spec.candidate_rel
-    scratch_rel = f"Candidate_w{worker_id}.lean"
+    scratch_rel = f"Candidate_{cfg.track}_{os.getpid()}_w{worker_id}.lean"
     scratch_path = workspace / scratch_rel
     axioms = (workspace / track_spec.axiom_rel).read_text(encoding="utf-8")
 
@@ -291,12 +372,13 @@ async def step_iteration(
         else "None yet"
     )
 
+    proposer_model, fallback_model = _select_step_proposer(cfg, step_id)
     worker_tag = f"[Step {step_id}][W{worker_id}][{cfg.track}]"
-    print(f"{worker_tag} Proposing via {cfg.provider}/{cfg.proposer_model}...", flush=True)
+    print(f"{worker_tag} Proposing via {cfg.provider}/{proposer_model}...", flush=True)
     try:
-        proposal = await _request_proposal(
+        proposal, used_model = await _request_proposal(
             client,
-            cfg.proposer_model,
+            proposer_model,
             [
                 {"role": "system", "content": track_spec.system_prompt},
                 {
@@ -309,6 +391,7 @@ async def step_iteration(
                     ),
                 },
             ],
+            fallback_model=fallback_model,
         )
         hypothesis = str(proposal["hypothesis"])
         lean_code = extract_lean_code(str(proposal["lean_code"]))
@@ -317,6 +400,7 @@ async def step_iteration(
         entry = {
             "step": step_id,
             "track": cfg.track,
+            "proposer_model": proposer_model,
             "status": "PROPOSER_ERROR",
             "error": str(exc)[:500],
         }
@@ -328,11 +412,57 @@ async def step_iteration(
     try:
         scratch_path.write_text(lean_code, encoding="utf-8")
 
-        lean_ok, diag = await asyncio.to_thread(
-            run_lean_check,
+        pre_sim_res: dict[str, Any] | None = None
+        pre_reconciled_cfg: dict[str, Any] | None = None
+        pre_mismatches: list[str] = []
+
+        if cfg.jax_first:
+            ok_audit, _ = audit_lean_source(lean_code)
+            if ok_audit:
+                pre_reconciled_cfg, pre_mismatches = reconcile_parameters(
+                    lean_code,
+                    sim_config,
+                    track=cfg.track,
+                )
+                try:
+                    pre_sim_res = await _run_jax_gate(
+                        pre_reconciled_cfg,
+                        workspace,
+                        adversarial=cfg.adversarial,
+                        track=cfg.track,
+                        red_team=cfg.red_team,
+                        local_sem=local_sem,
+                        jax_pool=jax_pool,
+                    )
+                except Exception:
+                    pre_sim_res = None
+                if pre_sim_res is not None and not pre_sim_res.get("passed", False):
+                    entry = {
+                        "step": step_id,
+                        "track": cfg.track,
+                        "proposer_model": used_model,
+                        "status": "FALSIFIED_IN_SIM",
+                        "hypothesis": hypothesis,
+                        "sim_config": pre_reconciled_cfg,
+                        "param_mismatches": pre_mismatches,
+                        "sim": pre_sim_res,
+                        "pre_screened": True,
+                        "archived": False,
+                    }
+                    async with lock:
+                        append_ledger(ledger_path, entry)
+                    print(
+                        f"{worker_tag} FALSIFIED_IN_SIM (pre-screen) -> {entry['sim']}",
+                        flush=True,
+                    )
+                    return entry
+
+        lean_ok, diag = await _run_lean_gate(
             workspace,
             scratch_rel,
-            expected_axiom_hashes=axiom_hashes,
+            axiom_hashes,
+            local_sem=local_sem,
+            lean_pool=lean_pool,
         )
         for repair_idx in range(1, cfg.repair_rounds + 1):
             if lean_ok:
@@ -358,11 +488,12 @@ async def step_iteration(
                 )
                 repaired = extract_lean_code(repair_resp.choices[0].message.content or "")
                 scratch_path.write_text(repaired, encoding="utf-8")
-                lean_ok, diag = await asyncio.to_thread(
-                    run_lean_check,
+                lean_ok, diag = await _run_lean_gate(
                     workspace,
                     scratch_rel,
-                    expected_axiom_hashes=axiom_hashes,
+                    axiom_hashes,
+                    local_sem=local_sem,
+                    lean_pool=lean_pool,
                 )
             except Exception as exc:
                 diag = f"PROVER_ERROR: {exc}"
@@ -372,6 +503,7 @@ async def step_iteration(
             entry = {
                 "step": step_id,
                 "track": cfg.track,
+                "proposer_model": used_model,
                 "status": "LEAN_FAIL",
                 "hypothesis": hypothesis,
                 "error": diag[:500],
@@ -386,18 +518,23 @@ async def step_iteration(
                 track=cfg.track,
             )
             try:
-                sim_res = await asyncio.to_thread(
-                    run_jax_falsifier,
-                    reconciled_cfg,
-                    workspace,
-                    adversarial=cfg.adversarial,
-                    track=cfg.track,
-                    red_team=cfg.red_team,
-                )
+                if pre_sim_res is not None and reconciled_cfg == pre_reconciled_cfg:
+                    sim_res = pre_sim_res
+                else:
+                    sim_res = await _run_jax_gate(
+                        reconciled_cfg,
+                        workspace,
+                        adversarial=cfg.adversarial,
+                        track=cfg.track,
+                        red_team=cfg.red_team,
+                        local_sem=local_sem,
+                        jax_pool=jax_pool,
+                    )
             except Exception as exc:
                 entry = {
                     "step": step_id,
                     "track": cfg.track,
+                    "proposer_model": used_model,
                     "status": "SIM_ERROR",
                     "hypothesis": hypothesis,
                     "sim_config": reconciled_cfg,
@@ -421,6 +558,7 @@ async def step_iteration(
                     entry = {
                         "step": step_id,
                         "track": cfg.track,
+                        "proposer_model": used_model,
                         "status": "VERIFIED" if sim_res["passed"] else "FALSIFIED_IN_SIM",
                         "hypothesis": hypothesis,
                         "sim_config": reconciled_cfg,
@@ -526,9 +664,18 @@ def _positive_int(raw: str) -> int:
     return value
 
 
+def _unit_ratio(raw: str) -> float:
+    value = float(raw)
+    if not (0.0 <= value <= 1.0):
+        raise argparse.ArgumentTypeError("value must be between 0.0 and 1.0")
+    return value
+
+
 def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfig:
     if args.workers < 1:
         raise ValueError("--workers must be >= 1")
+    if args.local_workers < 1:
+        raise ValueError("--local-workers must be >= 1")
     get_track_spec(args.track)
     spec: ProviderSpec = PROVIDERS[args.provider]
     proposer_model, prover_model = spec.resolve_roles(
@@ -547,6 +694,11 @@ def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfi
         adversarial=args.adversarial,
         track=args.track,
         workers=args.workers,
+        local_workers=args.local_workers,
+        pro_ratio=args.pro_ratio,
+        proposer_override=args.proposer_model,
+        jax_first=not args.no_jax_first,
+        use_warm_workers=not args.no_warm_workers,
         red_team=args.red_team,
     )
 
@@ -554,6 +706,8 @@ def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfi
 async def run_loop(cfg: OrchestratorConfig) -> list[dict[str, Any]]:
     if cfg.workers < 1:
         raise ValueError("workers must be >= 1")
+    if cfg.local_workers < 1:
+        raise ValueError("local_workers must be >= 1")
     get_track_spec(cfg.track)
 
     axiom_hashes = compute_axiom_hashes(cfg.workspace)
@@ -574,40 +728,60 @@ async def run_loop(cfg: OrchestratorConfig) -> list[dict[str, Any]]:
         queue.put_nowait(start_step + offset)
 
     state_lock = asyncio.Lock()
+    local_sem = asyncio.Semaphore(cfg.local_workers)
 
-    async def _worker(worker_id: int) -> list[dict[str, Any]]:
-        entries: list[dict[str, Any]] = []
-        while True:
-            try:
-                step_id = queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-            try:
-                entry = await step_iteration(
-                    step_id=step_id,
-                    cfg=cfg,
-                    client=client,
-                    archive=archive,
-                    axiom_hashes=axiom_hashes,
-                    worker_id=worker_id,
-                    state_lock=state_lock,
-                )
-                entries.append(entry)
-            finally:
-                queue.task_done()
-        return entries
+    with ExitStack() as stack:
+        lean_pool: LeanVerifierPool | None = None
+        jax_pool: JaxWorkerPool | None = None
+        if cfg.use_warm_workers and run_lean_check is _DEFAULT_RUN_LEAN_CHECK:
+            from lean_worker import LeanVerifierPool as _LeanVerifierPool
 
-    try:
-        worker_count = min(cfg.workers, cfg.steps)
-        if worker_count <= 0:
-            return []
-        batches = await asyncio.gather(*(_worker(wid) for wid in range(worker_count)))
-    finally:
-        close = getattr(client, "close", None)
-        if callable(close):
-            maybe_coro = close()
-            if asyncio.iscoroutine(maybe_coro):
-                await maybe_coro
+            lean_pool = stack.enter_context(
+                _LeanVerifierPool(cfg.workspace, max_workers=cfg.local_workers)
+            )
+        if cfg.use_warm_workers and run_jax_falsifier is _DEFAULT_RUN_JAX_FALSIFIER:
+            from jax_worker import JaxWorkerPool as _JaxWorkerPool
+
+            jax_pool = stack.enter_context(
+                _JaxWorkerPool(cfg.workspace, max_workers=cfg.local_workers)
+            )
+
+        async def _worker(worker_id: int) -> list[dict[str, Any]]:
+            entries: list[dict[str, Any]] = []
+            while True:
+                try:
+                    step_id = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                try:
+                    entry = await step_iteration(
+                        step_id=step_id,
+                        cfg=cfg,
+                        client=client,
+                        archive=archive,
+                        axiom_hashes=axiom_hashes,
+                        worker_id=worker_id,
+                        state_lock=state_lock,
+                        local_sem=local_sem,
+                        lean_pool=lean_pool,
+                        jax_pool=jax_pool,
+                    )
+                    entries.append(entry)
+                finally:
+                    queue.task_done()
+            return entries
+
+        try:
+            worker_count = min(cfg.workers, cfg.steps)
+            if worker_count <= 0:
+                return []
+            batches = await asyncio.gather(*(_worker(wid) for wid in range(worker_count)))
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                maybe_coro = close()
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
 
     all_entries = [entry for batch in batches for entry in batch]
     all_entries.sort(key=lambda item: int(item["step"]))
@@ -632,8 +806,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--workers",
         type=_positive_int,
-        default=1,
-        help="Number of concurrent async discovery workers (>= 1)",
+        default=8,
+        help="Number of concurrent async LLM workers (>= 1)",
+    )
+    parser.add_argument(
+        "--local-workers",
+        type=_positive_int,
+        default=DEFAULT_LOCAL_WORKERS,
+        help="Max concurrent local Lean + JAX verification workers (>= 1)",
+    )
+    parser.add_argument(
+        "--pro-ratio",
+        type=_unit_ratio,
+        default=0.2,
+        help="Fraction of steps using the Pro proposer when Flash is also available (0.0..1.0)",
     )
     parser.add_argument("--repair-rounds", type=int, default=4, help="Max Lean repair loops")
     parser.add_argument(
@@ -645,6 +831,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--red-team",
         action="store_true",
         help="Enable Red-Team adversarial search in falsify_gct.py (gct track)",
+    )
+    parser.add_argument(
+        "--no-jax-first",
+        action="store_true",
+        help="Disable JAX pre-screening before Lean proof-repair",
+    )
+    parser.add_argument(
+        "--no-warm-workers",
+        action="store_true",
+        help="Disable persistent warm Lean LSP and JAX worker pools",
     )
     parser.add_argument(
         "--check-local",

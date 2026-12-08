@@ -53,6 +53,35 @@ class ProviderSpec:
 
         return proposer, prover
 
+    def select_proposer_for_step(
+        self,
+        step_id: int,
+        *,
+        pro_ratio: float = 0.2,
+        proposer_override: str | None = None,
+    ) -> tuple[str, str | None]:
+        """Select (primary_model, fallback_flash_model) for tiered Pro/Flash scheduling."""
+        pro_models = [m.id for m in self.models if m.tier == "pro"]
+        flash_models = [m.id for m in self.models if m.tier == "flash"]
+        fallback = flash_models[0] if flash_models else None
+
+        if proposer_override:
+            return proposer_override, (fallback if fallback != proposer_override else None)
+
+        if not pro_models or not flash_models:
+            primary = pro_models[0] if pro_models else self.models[0].id
+            return primary, None
+
+        if pro_ratio <= 0.0:
+            return flash_models[0], None
+        if pro_ratio >= 1.0:
+            return pro_models[0], flash_models[0]
+
+        stride = max(1, round(1.0 / pro_ratio))
+        if (max(1, step_id) - 1) % stride == 0:
+            return pro_models[0], flash_models[0]
+        return flash_models[0], None
+
 
 DEFAULT_PROVIDER = "marin"
 

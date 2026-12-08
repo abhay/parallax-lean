@@ -1,6 +1,10 @@
-import Mathlib.Basic.Real.Basic
-import Mathlib.Tactic.Linarith
-import Mathlib.Tactic.Ring
+module
+
+public import Mathlib.Basic.Real.Basic
+public import Mathlib.Tactic.Linarith
+public import Mathlib.Tactic.Ring
+
+@[expose] public section
 
 namespace CoDesign
 
@@ -78,3 +82,5 @@ theorem frictionCone_zero_normal_implies_zero_tangent (c : ContactForce)
   exact abs_nonpos_iff.mp h_le
 
 end CoDesign
+
+end

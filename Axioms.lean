@@ -1,2 +1,4 @@
-import Axioms.CoDesign
-import Axioms.Discovered
+module
+
+public import Axioms.CoDesign
+public import Axioms.Discovered
