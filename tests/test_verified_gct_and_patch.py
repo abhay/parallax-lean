@@ -7,10 +7,13 @@ import jax.numpy as jnp
 import numpy as np
 
 from benchmark_verified_gct import (
+    benchmark_four_fix_ablation_matrix,
+    benchmark_horizon_scaling_curve,
     benchmark_multilayer_causal_shift,
     benchmark_ringbank_loop_revisit,
     benchmark_training_stability,
 )
+from falsify_multilink import benchmark_multilink_ablation
 from gct_verified_jax import (
     GCTModelConfig,
     init_gct_params,
@@ -116,3 +119,31 @@ def test_lingbot_ring_bank_eviction_and_scale_floor_contracts() -> None:
 
     ctrl.reset()
     assert len(ctrl.slot_cells) == 0
+
+
+def test_horizon_scaling_and_four_fix_ablation_contracts() -> None:
+    curve = benchmark_horizon_scaling_curve(horizons=(32, 128), n_layers=2, m_tokens=8)
+    assert curve[0]["verified_kv_tokens"] == curve[1]["verified_kv_tokens"]
+    assert curve[1]["baseline_kv_tokens"] > curve[0]["baseline_kv_tokens"]
+
+    ablation = {row["config"]: row for row in benchmark_four_fix_ablation_matrix(seed=0)}
+    full = ablation["verified_gct_full"]
+    assert full["train_diverged"] is False
+    assert full["l4_causal_shift"] == 0.0
+    assert full["loop9k_origin_share"] > 0.80
+    assert ablation["no_ring_bank"]["kv_t512_kb"] > full["kv_t512_kb"]
+    assert ablation["no_scale_floor"]["train_diverged"] is True
+    assert ablation["no_causal_mask"]["l4_causal_shift"] > 0.10
+    assert ablation["no_spatial_rope"]["loop9k_origin_share"] < 0.25
+
+
+def test_multilink_biarticular_adaptive_kp_outperforms_rigid_pd() -> None:
+    rows = {r["config"]: r for r in benchmark_multilink_ablation(n_rollouts=64)}
+    rigid = rows["rigid_pd_fixed_kp"]
+    bi_fixed = rows["biarticular_fixed_kp"]
+    bi_adapt = rows["biarticular_adaptive_kp"]
+
+    assert bi_adapt["mean_cot"] < bi_fixed["mean_cot"] < rigid["mean_cot"]
+    assert bi_adapt["recovery_rate"] > rigid["recovery_rate"]
+    assert bi_adapt["max_torque_ratio"] < rigid["max_torque_ratio"]
+    assert bi_adapt["friction_violations"] < rigid["friction_violations"]

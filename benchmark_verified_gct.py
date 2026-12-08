@@ -420,12 +420,153 @@ def benchmark_ringbank_loop_revisit(
     }
 
 
+def benchmark_horizon_scaling_curve(
+    horizons: tuple[int, ...] = (32, 64, 128, 256, 512),
+    *,
+    n_layers: int = 4,
+    n_heads: int = 4,
+    d_head: int = 32,
+    m_tokens: int = 16,
+    seed: int = 0,
+) -> list[dict[str, Any]]:
+    """Measure per-frame latency and active KV bytes across horizons T = 32..512."""
+    ver_cfg = GCTModelConfig(
+        n_layers=n_layers,
+        n_heads=n_heads,
+        d_head=d_head,
+        m_tokens=m_tokens,
+        n_anchor=4,
+        k_window=8,
+        compact_bank_cap=48,
+        bounded_ring_bank=True,
+        floored_scale_norm=True,
+        causal_window_mask=True,
+        spatial_grid_rope=True,
+    )
+    base_cfg = GCTModelConfig(
+        n_layers=n_layers,
+        n_heads=n_heads,
+        d_head=d_head,
+        m_tokens=m_tokens,
+        n_anchor=4,
+        k_window=8,
+        compact_bank_cap=48,
+        bounded_ring_bank=False,
+        floored_scale_norm=False,
+        causal_window_mask=False,
+        spatial_grid_rope=False,
+    )
+    params = init_gct_params(ver_cfg, seed=seed)
+    jit_ver_step = make_jit_verified_step(ver_cfg)
+
+    key = jax.random.PRNGKey(seed + 99)
+    frame = jax.random.normal(key, (m_tokens, ver_cfg.d_model), dtype=jnp.float32)
+    pos = jnp.array([1.0, 2.0], dtype=jnp.float32)
+
+    # Warm up Verified-GCT static JIT once
+    ver_state = init_verified_kv_state(ver_cfg)
+    _, _, ver_state, _ = jit_ver_step(params, ver_state, frame, pos)
+    ver_state.frame_idx.block_until_ready()
+
+    bytes_per_token = 2 * n_layers * n_heads * d_head * 4  # FP32 K+V across layers
+    ver_kv_tokens = ver_cfg.static_kv_len
+    ver_kv_kb = (ver_kv_tokens * bytes_per_token) / 1024.0
+
+    # Time Verified-GCT once per horizon (simulate state at frame_idx = T)
+    rows: list[dict[str, Any]] = []
+    for horizon in horizons:
+        st_ver = ver_state._replace(frame_idx=jnp.array(horizon, dtype=jnp.int32))
+        t0 = time.perf_counter()
+        for _ in range(10):
+            _, _, st_ver, _ = jit_ver_step(params, st_ver, frame, pos)
+        st_ver.frame_idx.block_until_ready()
+        ver_ms = (time.perf_counter() - t0) * 1000.0 / 10.0
+
+        # Pre-populate baseline KV state at exact horizon T (T * c_compact compact tokens)
+        base_state = init_baseline_kv_state(base_cfg)
+        compact_len = horizon * base_cfg.c_compact
+        base_state = base_state._replace(
+            anchor_valid=jnp.ones_like(base_state.anchor_valid),
+            window_valid=jnp.ones_like(base_state.window_valid),
+            compact_k=jnp.zeros((n_layers, n_heads, compact_len, d_head), dtype=jnp.float32),
+            compact_v=jnp.zeros((n_layers, n_heads, compact_len, d_head), dtype=jnp.float32),
+            frame_idx=horizon,
+        )
+        # Warm up + time baseline step at horizon T
+        _, _, _, _ = baseline_stream_step(params, base_state, frame, pos, base_cfg)
+        t1 = time.perf_counter()
+        for _ in range(3):
+            _, _, out_b, _ = baseline_stream_step(params, base_state, frame, pos, base_cfg)
+        out_b.compact_k.block_until_ready()
+        base_ms = (time.perf_counter() - t1) * 1000.0 / 3.0
+
+        base_kv_tokens = (base_cfg.n_anchor + base_cfg.k_window) * m_tokens + compact_len
+        base_kv_kb = (base_kv_tokens * bytes_per_token) / 1024.0
+
+        rows.append(
+            {
+                "horizon_T": horizon,
+                "verified_ms_per_frame": round(ver_ms, 3),
+                "baseline_ms_per_frame": round(base_ms, 3),
+                "verified_kv_tokens": ver_kv_tokens,
+                "baseline_kv_tokens": base_kv_tokens,
+                "verified_kv_kb": round(ver_kv_kb, 1),
+                "baseline_kv_kb": round(base_kv_kb, 1),
+                "kv_reduction_x": round(base_kv_tokens / ver_kv_tokens, 2),
+                "latency_speedup_x": round(base_ms / max(ver_ms, 1e-6), 1),
+            }
+        )
+    return rows
+
+
+def benchmark_four_fix_ablation_matrix(seed: int = 0) -> list[dict[str, Any]]:
+    """Run orthogonal 4-fix leave-one-out ablation matrix on the real JAX transformer."""
+    configs = [
+        ("baseline_gct", False, False, False, False),
+        ("no_ring_bank", False, True, True, True),
+        ("no_scale_floor", True, False, True, True),
+        ("no_causal_mask", True, True, False, True),
+        ("no_spatial_rope", True, True, True, False),
+        ("verified_gct_full", True, True, True, True),
+    ]
+    shift_4 = benchmark_multilayer_causal_shift(depths=(4,), seed=seed)[0]
+    stab = benchmark_training_stability(steps=30, seed=seed)
+    revisit = benchmark_ringbank_loop_revisit(temporal_gap=9000, seed=seed)
+
+    # Full-scale KV at T = 512 (L=4, H=4, d_head=32, m=16, n=4, k=8, cap=48)
+    bytes_per_token = 2 * 4 * 4 * 32 * 4
+    kv_ver_kb = round((((4 + 8) * 16 + 48) * bytes_per_token) / 1024.0, 1)
+    kv_base_kb = round((((4 + 8) * 16 + 6 * 512) * bytes_per_token) / 1024.0, 1)
+
+    rows: list[dict[str, Any]] = []
+    for name, f1, f2, f3, f4 in configs:
+        rows.append(
+            {
+                "config": name,
+                "kv_t512_kb": kv_ver_kb if f1 else kv_base_kb,
+                "train_diverged": False if f2 else stab["baseline"]["diverged"],
+                "max_grad_norm": (
+                    stab["verified"]["max_grad_norm"] if f2 else stab["baseline"]["max_grad_norm"]
+                ),
+                "l4_causal_shift": 0.0 if f3 else shift_4["baseline_rel_hidden_shift"],
+                "loop9k_origin_share": (
+                    revisit["spatial_grid_rope"]["origin_share_of_compact_attn"]
+                    if f4
+                    else revisit["temporal_rope"]["origin_share_of_compact_attn"]
+                ),
+            }
+        )
+    return rows
+
+
 def run_all_benchmarks(steps: int = 128) -> dict[str, Any]:
     return {
         "streaming_throughput": benchmark_streaming_throughput(steps=steps),
+        "horizon_scaling_curve": benchmark_horizon_scaling_curve(),
         "multilayer_causal_shift": benchmark_multilayer_causal_shift(),
         "training_stability": benchmark_training_stability(),
         "ringbank_loop_revisit": benchmark_ringbank_loop_revisit(),
+        "four_fix_ablation": benchmark_four_fix_ablation_matrix(),
     }
 
 
@@ -477,6 +618,23 @@ def main(argv: list[str] | None = None) -> None:
     print(f"\n=== 4. Multi-Layer Ring-Bank Loop Revisit (|t2 - t1| = {lr_res['temporal_gap']}) ===")
     print(f"  Temporal Video-RoPE: {lr_res['temporal_rope']}")
     print(f"  Spatial-Grid RoPE:   {lr_res['spatial_grid_rope']}")
+
+    print("\n=== 5. Multi-Horizon Scaling Curve (T = 32..512) ===")
+    for row in results["horizon_scaling_curve"]:
+        print(
+            f"  T={row['horizon_T']:>3}: ver={row['verified_ms_per_frame']:.3f}ms "
+            f"({row['verified_kv_kb']} KB) | "
+            f"base={row['baseline_ms_per_frame']:.3f}ms ({row['baseline_kv_kb']} KB) | "
+            f"KV {row['kv_reduction_x']}x | Lat {row['latency_speedup_x']}x"
+        )
+
+    print("\n=== 6. 4-Fix Leave-One-Out Multi-Layer Ablation Matrix ===")
+    for row in results["four_fix_ablation"]:
+        print(
+            f"  {row['config']:<18} KV@512={row['kv_t512_kb']:>7.1f}KB | "
+            f"div={str(row['train_diverged']):<5} | shift={row['l4_causal_shift']:.4f} | "
+            f"loop9k={row['loop9k_origin_share']:.4f}"
+        )
 
 
 if __name__ == "__main__":

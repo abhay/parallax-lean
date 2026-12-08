@@ -69,17 +69,20 @@ def probe_wan_rope_revisit(
         apply_rotary_emb,
     )
 
-    # Probe 1: Reproduce default max_seq_len=1024 OOB crash at f_start=1024
+    # Probe 1: Reproduce default max_seq_len=1024 OOB failure at f_start=1024
     default_rope = WanRotaryPosEmbed(
         attention_head_dim=head_dim,
         patch_size=(1, 14, 14),
         max_seq_len=1024,
     ).to(device)
     default_oob_error: str | None = None
+    default_oob_freq_dim: int | None = None
     try:
-        _ = default_rope(
+        oob_freqs = default_rope(
             ppf=1, pph=1, ppw=1, patch_start_idx=6, device=device, f_start=1024, f_end=1025
-        )
+        )[:, :, :6, :]
+        default_oob_freq_dim = int(oob_freqs.shape[-1])
+        _ = apply_rotary_emb(torch.zeros((1, 1, 6, head_dim), device=device), oob_freqs)
     except Exception as exc:  # noqa: BLE001
         default_oob_error = f"{type(exc).__name__}: {exc}"
 
@@ -145,6 +148,8 @@ def probe_wan_rope_revisit(
         rows.append(row)
 
     return {
+        "default_max_seq_len_1024_oob_freq_dim": default_oob_freq_dim,
+        "expected_freq_dim": head_dim // 2,
         "default_max_seq_len_1024_oob_error": default_oob_error,
         "revisit_rows": rows,
     }
