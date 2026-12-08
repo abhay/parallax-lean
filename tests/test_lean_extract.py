@@ -164,7 +164,33 @@ def test_reconcile_sim_config_supports_codesign_and_rejects_unknown_track() -> N
 
 
 def test_extract_and_reconcile_coupled_candidate_params() -> None:
-    lean_source = (REPO_ROOT / "CoupledCandidate.lean").read_text(encoding="utf-8")
+    lean_source = """
+    import Axioms.Coupled
+    namespace CoupledCandidate
+    def k_window : ℕ := 48
+    def compact_bank_cap : ℕ := 128
+    def anchor_refresh_ratio : ℝ := 1.8
+    def spatial_grid_cell_m : ℝ := 0.8
+    def min_parallax_ratio : ℝ := 0.005
+    def causal_window_align : Bool := true
+    def bounded_memory : Bool := true
+    def use_anchor_refresh : Bool := true
+    def use_spatial_rope : Bool := true
+    def min_parallax_ctrl : Bool := true
+    def mass : ℝ := 2.0
+    def length : ℝ := 0.5
+    def inertia : ℝ := 0.15
+    def k_t : ℝ := 7.5
+    def c_t : ℝ := 1.0
+    def q0 : ℝ := 0.0
+    def tau_max : ℝ := 12.0
+    def omega_max : ℝ := 12.0
+    def mu : ℝ := 0.7
+    def kp : ℝ := 9.5
+    def kd : ℝ := 1.0
+    def energy_shaping_gain : ℝ := 0.3
+    end CoupledCandidate
+    """
     extracted = extract_coupled_params(lean_source)
 
     assert set(extracted.keys()) == set(COUPLED_PARAM_SPECS.keys())

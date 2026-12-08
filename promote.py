@@ -43,7 +43,9 @@ LEAN_RESERVED_KEYWORDS: frozenset[str] = frozenset(
         "with",
     }
 )
-OUTER_CANDIDATE_NAMESPACES: frozenset[str] = frozenset({"Candidate", "CoDesignCandidate"})
+OUTER_CANDIDATE_NAMESPACES: frozenset[str] = frozenset(
+    {"Candidate", "CoDesignCandidate", "CoupledCandidate"}
+)
 IMPORT_LINE_RE = re.compile(r"^\s*import\s+[\w.]+\s*$")
 LOCATION_PREFIX_RE = re.compile(r"^.*?\.lean:\d+:\d+:\s*")
 
@@ -118,7 +120,7 @@ def strip_candidate_wrapper(lean_code: str) -> str:
                 if outer_ns in OUTER_CANDIDATE_NAMESPACES:
                     lines.pop(last_code_idx)
                     lines.pop(first_code_idx)
-                elif outer_ns in ("GCTRobotics", "CoDesign"):
+                elif outer_ns in ("GCTRobotics", "CoDesign", "Coupled"):
                     lines.pop(last_code_idx)
                     lines[first_code_idx] = f"open {outer_ns}"
 
@@ -467,7 +469,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--track",
-        choices=("gct", "codesign"),
+        choices=("gct", "codesign", "coupled"),
         default=None,
         help="Optional track filter for --report",
     )

@@ -106,6 +106,7 @@ COUPLED_PROPOSER_SYSTEM_PROMPT = (
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
+    "Do NOT write a `module` header (use plain `import ...`). "
     "Do not use sorry, admit, native_decide, unsafe, or custom axioms, "
     "and do not weaken or alter theorem statements."
 )
@@ -517,6 +518,7 @@ async def step_iteration(
             f"Search Directive:\n{exploration_directive}",
             f"Sampled Parents for Mutation/Crossover:\n{parent_block}",
             f"Recent Ledger:\n{history_summary}",
+            "Formatting Rule: Do NOT put a `module` header in `lean_code`; use plain `import ...`.",
         ]
     )
     user_prompt = "\n\n".join(prompt_sections)
