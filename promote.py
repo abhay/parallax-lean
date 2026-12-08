@@ -111,12 +111,16 @@ def strip_candidate_wrapper(lean_code: str) -> str:
     )
 
     if first_code_idx is not None and last_code_idx is not None and first_code_idx < last_code_idx:
-        ns_match = re.match(r"^\s*namespace\s+(\w+)\s*$", lines[first_code_idx])
-        if ns_match and ns_match.group(1) in OUTER_CANDIDATE_NAMESPACES:
+        ns_match = re.match(r"^\s*namespace\s+([\w.]+)\s*$", lines[first_code_idx])
+        if ns_match:
             outer_ns = ns_match.group(1)
             if re.match(rf"^\s*end\s+{re.escape(outer_ns)}\s*$", lines[last_code_idx]):
-                lines.pop(last_code_idx)
-                lines.pop(first_code_idx)
+                if outer_ns in OUTER_CANDIDATE_NAMESPACES:
+                    lines.pop(last_code_idx)
+                    lines.pop(first_code_idx)
+                elif outer_ns in ("GCTRobotics", "CoDesign"):
+                    lines.pop(last_code_idx)
+                    lines[first_code_idx] = f"open {outer_ns}"
 
     while lines and not lines[0].strip():
         lines.pop(0)

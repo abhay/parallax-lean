@@ -151,6 +151,12 @@ def test_promote_strips_candidate_wrapper_supports_dry_run_and_appends_on_pass(
     assert "namespace Candidate" not in body
     assert "end Candidate" not in body
     assert "theorem cap_eq" in body
+    assert (
+        strip_candidate_wrapper(
+            "import GCTAxioms\nnamespace GCTRobotics\ndef x := 1\nend GCTRobotics\n"
+        )
+        == "open GCTRobotics\ndef x := 1"
+    )
     assert derive_namespace_name(niche) == "LowCompactTight"
 
     dry = promote_niche(workspace, niche, dry_run=True)

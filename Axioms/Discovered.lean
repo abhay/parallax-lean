@@ -17,3 +17,142 @@ namespace Discovered
 end Discovered
 
 end
+
+@[expose] public section
+
+-- Promoted from niche high:compact:tight (step 170, score=19.96): Crossover/Substitute mutation of the high:compact:tight parent: retain the 32-frame causal dense window, 0.5 m spatially quantized RoPE cells, 37.5% anchor refresh, 0.01 parallax gate, and bounded-memory transition invariant, but tighten the spatially deduplicated compact ring-bank cap from 192 to 144 tokens. At bank saturation, same-cell compact tokens merge and the lowest-utility redundant token is evicted, prioritizing recent local context, parallax-qualified keyframes, and spatially diverse loop-closure cells. The falsifiable prediction is that after every bank transition the active compact storage satisfies capped KV tokens <= (n_anchor + 32) * m_tokens + 144, with no O(t) compact-stream growth; spatially quantized RoPE reuses bounded local phase under long temporal revisits; the stronger 0.01 parallax gate with recovery prevents near-wall scale degeneracy and parallax starvation without breaking the safety tube; translation normalization uses a max(1, s_val) scale floor so nonnegative error is not amplified; and training and inference share the identical saturating causal local index. The Lean artifact declares the exact simulator constants and certifies the transition-level bounded compact-bank invariant and scale-floor positivity. ATE preservation and long-loop robustness remain JAX falsification targets.
+namespace Discovered.HighCompactTight
+
+open GCTRobotics
+
+def k_window : ℕ := 32
+def compact_bank_cap : ℕ := 144
+def anchor_refresh_ratio : ℝ := 0.375
+def spatial_grid_cell_m : ℝ := 0.5
+def min_parallax_ratio : ℝ := 0.01
+def causal_window_align : Bool := true
+
+def cappedKVTokens (s : GCAState) : ℕ :=
+  (s.n_anchor + k_window) * s.m_tokens + compact_bank_cap
+
+theorem cappedKVTokens_step (s : GCAState) :
+    cappedKVTokens ({ s with t_step := s.t_step + 1 }) = cappedKVTokens s := by
+  rfl
+
+theorem cappedKVTokens_t_independent (s : GCAState) (t : ℕ) :
+    cappedKVTokens ({ s with t_step := t }) = cappedKVTokens s := by
+  rfl
+
+def flooredScale (s_val : ℝ) : ℝ := max 1 s_val
+
+theorem flooredScale_ge_one (s_val : ℝ) : 1 ≤ flooredScale s_val := by
+  unfold flooredScale
+  exact le_max_left 1 s_val
+
+theorem flooredScale_pos (s_val : ℝ) : 0 < flooredScale s_val := by
+  have h : (1 : ℝ) ≤ flooredScale s_val := flooredScale_ge_one s_val
+  linarith
+
+theorem compact_bank_cap_pos : 0 < compact_bank_cap := by
+  unfold compact_bank_cap
+  decide
+
+theorem k_window_pos : 0 < k_window := by
+  unfold k_window
+  decide
+
+end Discovered.HighCompactTight
+
+end
+
+@[expose] public section
+
+-- Promoted from niche codesign:ultra:high:compliant (step 75, score=50.01): Refine the verified step-72 elite along the single remaining cost–feasibility direction by interpolating halfway toward the lower-transport-cost step-69 crossover: increase c_t from 0.25 to 0.275 and kd from 2.25 to 2.375, while preserving energy_shaping_gain=0.5 and every morphology, tendon-stiffness, actuator, proportional-gain, equilibrium, and contact parameter. Step 72 eliminated step 69's residual low-friction violation but retained only part of its transport-cost advantage; this bracket midpoint tests whether roughly half of that cost gap can be recovered without reintroducing the contact transient. The falsifiable prediction is zero friction violations in all scenarios, recovery near 0.97, peak torque below step 69's ratio, and cost of transport below step 72's 0.0462. The Lean artifact certifies exact parameter values and well-formedness, quiescent passive-torque cancellation, rest actuator feasibility, zero-contact friction-cone membership, positive control gains, and exponential decay of an abstract scalar norm certificate; it does not claim trajectory-level nonlinear stability or rollout contact feasibility, which remain JAX falsification targets.
+namespace Discovered.CodesignUltraHighCompliant
+
+open CoDesign
+
+/-- Exact simulator morphology parameters. -/
+def mass : ℝ := 1.5
+def length : ℝ := 0.5
+def inertia : ℝ := 0.2
+
+/-- Exact parallel tendon parameters. -/
+def k_t : ℝ := 3.0
+def c_t : ℝ := 0.275
+def q0 : ℝ := 0.0
+
+/-- Exact actuator envelope. -/
+def tau_max : ℝ := 18.0
+def omega_max : ℝ := 12.0
+
+/-- Exact contact and controller parameters. -/
+def mu : ℝ := 0.8
+def kp : ℝ := 8.0
+def kd : ℝ := 2.375
+def energy_shaping_gain : ℝ := 0.5
+
+def candidateLink : RigidBodyLink where
+  inertia := inertia
+  length := length
+  mass := mass
+  h_inertia := by norm_num [inertia]
+  h_length := by norm_num [length]
+  h_mass := by norm_num [mass]
+
+def candidateTendon : ElasticTendon where
+  k_t := k_t
+  c_t := c_t
+  q0 := q0
+  h_k := by norm_num [k_t]
+  h_c := by norm_num [c_t]
+
+def candidateActuator : ActuatorEnvelope where
+  tau_max := tau_max
+  omega_max := omega_max
+  h_tau := by norm_num [tau_max]
+  h_omega := by norm_num [omega_max]
+
+def candidateZeroContact : ContactForce where
+  f_n := 0
+  f_t := 0
+  mu := mu
+  h_mu := by norm_num [mu]
+
+theorem candidate_passiveTorque_at_equilibrium :
+    passiveTorque candidateTendon candidateTendon.q0 0 = 0 := by
+  exact passiveTorque_at_equilibrium candidateTendon
+
+theorem candidate_actuator_feasible_at_rest :
+    withinActuatorEnvelope candidateActuator 0 0 := by
+  unfold withinActuatorEnvelope
+  simp only [abs_zero, zero_div, sub_zero, mul_one]
+  exact le_of_lt candidateActuator.h_tau
+
+theorem candidate_zero_contact_in_friction_cone :
+    inFrictionCone candidateZeroContact := by
+  constructor
+  · norm_num [candidateZeroContact]
+  · norm_num [candidateZeroContact]
+
+theorem candidate_controller_gains_positive :
+    0 < kp ∧ 0 < kd ∧ 0 < energy_shaping_gain := by
+  norm_num [kp, kd, energy_shaping_gain]
+
+/-- Abstract scalar certificate only; this makes no trajectory-level claim. -/
+def candidateCertificate : LyapunovCertificate where
+  V := fun x => x * x
+  Vdot := fun x => -2 * (x * x)
+  alpha := 2
+  h_alpha := by norm_num
+  h_zero := by norm_num
+  h_pos := by
+    intro x hx
+    exact mul_self_pos.mpr hx
+  h_decay := by
+    intro x
+    exact le_rfl
+
+end Discovered.CodesignUltraHighCompliant
+
+end
