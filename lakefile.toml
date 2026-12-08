@@ -1,6 +1,6 @@
 name = "parallax-lean"
 version = "0.1.0"
-defaultTargets = ["GCTAxioms", "Axioms", "Candidate"]
+defaultTargets = ["GCTAxioms", "Axioms", "Candidate", "CoDesignCandidate"]
 
 [[require]]
 name = "mathlib"
@@ -15,3 +15,6 @@ name = "Axioms"
 
 [[lean_lib]]
 name = "Candidate"
+
+[[lean_lib]]
+name = "CoDesignCandidate"

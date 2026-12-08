@@ -1,0 +1,271 @@
+"""Extract concrete Lean 4 parameter definitions and reconcile simulation configs."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from verify import strip_lean_comments
+
+GCT_PARAM_SPECS: dict[str, str] = {
+    "k_window": "int",
+    "compact_bank_cap": "int",
+    "anchor_refresh_ratio": "float",
+    "spatial_grid_cell_m": "float",
+    "min_parallax_ratio": "float",
+    "causal_window_align": "bool",
+    "bounded_memory": "bool",
+    "use_anchor_refresh": "bool",
+    "use_spatial_rope": "bool",
+    "min_parallax_ctrl": "bool",
+}
+
+CODESIGN_PARAM_SPECS: dict[str, str] = {
+    "mass": "float",
+    "length": "float",
+    "inertia": "float",
+    "k_t": "float",
+    "c_t": "float",
+    "q0": "float",
+    "tau_max": "float",
+    "omega_max": "float",
+    "mu": "float",
+    "kp": "float",
+    "kd": "float",
+    "energy_shaping_gain": "float",
+}
+
+FLOAT_MISMATCH_TOL = 1e-6
+
+_ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
+
+_DEF_PATTERN = re.compile(
+    r"(?m)^[ \t]*(?:@\[[^\]]*\][ \t]+)*(?:(?:private|protected|noncomputable)[ \t]+)*"
+    r"def[ \t]+(?P<name>[A-Za-z_][A-Za-z0-9_']*)[ \t]*"
+    r"(?::[ \t]*(?P<type>[^:=\n]+?))?[ \t]*:=[ \t]*"
+    r"(?:\n[ \t]*)?(?P<rhs>[^\n]+)"
+)
+
+_TOKEN_PATTERN = re.compile(
+    r"\s*(?:"
+    r"(?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"
+    r"|(?P<op>[()/:+\-])"
+    r"|(?P<ident>[A-Za-z_ℝℚℕℤ][A-Za-z0-9_.']*)"
+    r"|(?P<bad>\S)"
+    r")"
+)
+
+
+def _tokenize_rhs(rhs: str) -> list[tuple[str, str]] | None:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n = len(rhs)
+    while pos < n:
+        match = _TOKEN_PATTERN.match(rhs, pos)
+        if match is None:
+            break
+        pos = match.end()
+        if match.group("bad") is not None:
+            return None
+        if match.group("number") is not None:
+            tokens.append(("number", match.group("number")))
+        elif match.group("op") is not None:
+            tokens.append(("op", match.group("op")))
+        elif match.group("ident") is not None:
+            tokens.append(("ident", match.group("ident")))
+    return tokens
+
+
+def _parse_bool_literal(rhs: str) -> bool | None:
+    tokens = _tokenize_rhs(rhs.strip())
+    if not tokens:
+        return None
+
+    idx = 0
+    total = len(tokens)
+
+    def parse_atom() -> bool | None:
+        nonlocal idx
+        if idx >= total:
+            return None
+        kind, val = tokens[idx]
+        if kind == "ident" and val in ("true", "Bool.true"):
+            idx += 1
+            return True
+        if kind == "ident" and val in ("false", "Bool.false"):
+            idx += 1
+            return False
+        if kind == "op" and val == "(":
+            idx += 1
+            inner = parse_atom()
+            if inner is None:
+                return None
+            if idx < total and tokens[idx] == ("op", ":"):
+                idx += 1
+                if idx >= total or tokens[idx][0] != "ident" or tokens[idx][1] != "Bool":
+                    return None
+                idx += 1
+            if idx >= total or tokens[idx] != ("op", ")"):
+                return None
+            idx += 1
+            return inner
+        return None
+
+    result = parse_atom()
+    if result is None or idx != total:
+        return None
+    return result
+
+
+def _parse_numeric_literal(rhs: str) -> float | None:
+    tokens = _tokenize_rhs(rhs.strip())
+    if not tokens:
+        return None
+
+    idx = 0
+    total = len(tokens)
+
+    def parse_expr() -> float | None:
+        nonlocal idx
+        value = parse_term()
+        if value is None:
+            return None
+        while idx < total and tokens[idx] == ("op", "/"):
+            idx += 1
+            denom = parse_term()
+            if denom is None or denom == 0.0:
+                return None
+            value = value / denom
+        return value
+
+    def parse_term() -> float | None:
+        nonlocal idx
+        if idx >= total:
+            return None
+        kind, val = tokens[idx]
+        if kind == "op" and val == "+":
+            idx += 1
+            return parse_term()
+        if kind == "op" and val == "-":
+            idx += 1
+            operand = parse_term()
+            return None if operand is None else -operand
+        return parse_atom()
+
+    def parse_atom() -> float | None:
+        nonlocal idx
+        if idx >= total:
+            return None
+        kind, val = tokens[idx]
+        if kind == "number":
+            idx += 1
+            return float(val)
+        if kind == "op" and val == "(":
+            idx += 1
+            inner = parse_expr()
+            if inner is None:
+                return None
+            if idx < total and tokens[idx] == ("op", ":"):
+                idx += 1
+                if (
+                    idx >= total
+                    or tokens[idx][0] != "ident"
+                    or tokens[idx][1] not in _ALLOWED_TYPE_NAMES
+                ):
+                    return None
+                idx += 1
+            if idx >= total or tokens[idx] != ("op", ")"):
+                return None
+            idx += 1
+            return inner
+        return None
+
+    result = parse_expr()
+    if result is None or idx != total:
+        return None
+    return result
+
+
+def _extract_params(lean_source: str, specs: dict[str, str]) -> dict[str, Any]:
+    cleaned = strip_lean_comments(lean_source)
+    extracted: dict[str, Any] = {}
+
+    for match in _DEF_PATTERN.finditer(cleaned):
+        name = match.group("name")
+        target_type = specs.get(name)
+        if target_type is None:
+            continue
+
+        rhs = match.group("rhs").strip()
+        if target_type == "bool":
+            parsed_bool = _parse_bool_literal(rhs)
+            if parsed_bool is not None:
+                extracted[name] = parsed_bool
+        elif target_type == "int":
+            parsed_num = _parse_numeric_literal(rhs)
+            if parsed_num is not None and parsed_num.is_integer():
+                extracted[name] = int(parsed_num)
+        elif target_type == "float":
+            parsed_num = _parse_numeric_literal(rhs)
+            if parsed_num is not None:
+                extracted[name] = float(parsed_num)
+
+    return extracted
+
+
+def extract_gct_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete GCT parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, GCT_PARAM_SPECS)
+
+
+def extract_codesign_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete co-design parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, CODESIGN_PARAM_SPECS)
+
+
+def _values_conflict(proposed: Any, lean_val: Any) -> bool:
+    if isinstance(lean_val, bool):
+        return (not isinstance(proposed, bool)) or (proposed != lean_val)
+    if isinstance(lean_val, int):
+        if isinstance(proposed, bool) or not isinstance(proposed, (int, float)):
+            return True
+        return abs(float(proposed) - float(lean_val)) > FLOAT_MISMATCH_TOL
+    if isinstance(lean_val, float):
+        if isinstance(proposed, bool) or not isinstance(proposed, (int, float)):
+            return True
+        return abs(float(proposed) - lean_val) > FLOAT_MISMATCH_TOL
+    return proposed != lean_val
+
+
+def reconcile_sim_config(
+    lean_source: str,
+    proposed_config: dict[str, Any],
+    track: str = "gct",
+) -> tuple[dict[str, Any], list[str]]:
+    """Override proposed simulation config with Lean-verified parameter definitions.
+
+    Lean bindings are authoritative. Any conflicting value in `proposed_config`
+    (beyond 1e-6 for floats) is recorded in the returned `mismatches` list.
+    """
+    normalized_track = track.strip().lower()
+    if normalized_track == "gct":
+        lean_params = extract_gct_params(lean_source)
+    elif normalized_track == "codesign":
+        lean_params = extract_codesign_params(lean_source)
+    else:
+        raise ValueError(f"Unsupported track {track!r}; expected 'gct' or 'codesign'.")
+
+    effective_config = dict(proposed_config)
+    mismatches: list[str] = []
+
+    for key, lean_val in lean_params.items():
+        if key in proposed_config and proposed_config[key] is not None:
+            proposed_val = proposed_config[key]
+            if _values_conflict(proposed_val, lean_val):
+                mismatches.append(
+                    f"{key}: proposed={proposed_val!r} conflicts with Lean={lean_val!r}; "
+                    f"using Lean value"
+                )
+        effective_config[key] = lean_val
+
+    return effective_config, mismatches

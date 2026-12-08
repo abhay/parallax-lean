@@ -1,6 +1,27 @@
+import asyncio
+import json
+import subprocess
+import sys
+import threading
+import types
 from pathlib import Path
+from typing import Any
 
-from orchestrator import extract_json_object, extract_lean_code, load_dotenv
+import pytest
+
+import orchestrator
+import verify
+from archive import MAPElitesArchive
+from orchestrator import (
+    CODESIGN_PROPOSER_SYSTEM_PROMPT,
+    OrchestratorConfig,
+    extract_json_object,
+    extract_lean_code,
+    load_dotenv,
+    parse_args,
+    run_loop,
+    step_iteration,
+)
 from providers import ModelSpec, ProviderSpec
 
 
@@ -51,3 +72,335 @@ def test_provider_role_splitting_and_fallback() -> None:
         models=(ModelSpec(id="only-flash", tier="flash"),),
     )
     assert single.resolve_roles() == ("only-flash", "only-flash")
+
+
+def _make_workspace(tmp_path: Path) -> Path:
+    (tmp_path / "GCTAxioms.lean").write_text("namespace GCTRobotics\nend GCTRobotics\n")
+    (tmp_path / "Axioms").mkdir()
+    (tmp_path / "Axioms" / "CoDesign.lean").write_text("namespace CoDesign\nend CoDesign\n")
+    (tmp_path / "Candidate.lean").write_text("import GCTAxioms\n-- starter\n")
+    (tmp_path / "CoDesignCandidate.lean").write_text("import Axioms.CoDesign\n-- starter\n")
+    return tmp_path
+
+
+class _FakeResponse:
+    def __init__(self, content: str) -> None:
+        self.choices = [types.SimpleNamespace(message=types.SimpleNamespace(content=content))]
+
+
+class _FakeCompletions:
+    def __init__(self, proposals: list[dict[str, Any]], seen_messages: list[list[dict[str, str]]]):
+        self._proposals = proposals
+        self._seen_messages = seen_messages
+        self._idx = 0
+
+    async def create(self, **kwargs: Any) -> _FakeResponse:
+        self._seen_messages.append(kwargs["messages"])
+        idx = self._idx
+        self._idx += 1
+        await asyncio.sleep(0.01)
+        return _FakeResponse(json.dumps(self._proposals[idx]))
+
+
+class _FakeClient:
+    def __init__(self, proposals: list[dict[str, Any]]) -> None:
+        self.seen_messages: list[list[dict[str, str]]] = []
+        self.chat = types.SimpleNamespace(
+            completions=_FakeCompletions(proposals, self.seen_messages)
+        )
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_run_loop_concurrent_workers_isolate_scratch_and_serialize_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    proposals = [
+        {
+            "hypothesis": f"candidate-{i}",
+            "lean_code": f"import GCTAxioms\ndef k_window : Nat := {8 + i}\n",
+            "sim_config": {
+                "use_spatial_rope": True,
+                "bounded_memory": True,
+                "use_anchor_refresh": i >= 2,
+                "min_parallax_ctrl": i >= 2,
+                "causal_window_align": i >= 3,
+                "k_window": 4,
+            },
+        }
+        for i in range(4)
+    ]
+    fake_client = _FakeClient(proposals)
+    monkeypatch.setattr(orchestrator, "AsyncOpenAI", lambda **_: fake_client)
+
+    fake_lean_extract = types.ModuleType("lean_extract")
+
+    def _fake_reconcile(
+        lean_source: str,
+        proposed_config: dict[str, Any],
+        track: str = "gct",
+    ) -> tuple[dict[str, Any], list[str]]:
+        out = dict(proposed_config)
+        out["k_window"] = 10
+        return out, [f"k_window: proposed={proposed_config.get('k_window')} lean=10 ({track})"]
+
+    fake_lean_extract.reconcile_sim_config = _fake_reconcile  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lean_extract", fake_lean_extract)
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    seen_candidates: list[str] = []
+    seen_lock = threading.Lock()
+    barrier_passed = False
+
+    def _fake_lean_check(
+        ws: Path,
+        candidate_rel: str = "Candidate.lean",
+        *,
+        expected_axiom_hashes: dict[str, str] | None = None,
+        timeout_s: int = 45,
+    ) -> tuple[bool, str]:
+        nonlocal barrier_passed
+        assert (ws / candidate_rel).exists()
+        with seen_lock:
+            seen_candidates.append(candidate_rel)
+            should_sync = not barrier_passed
+        if should_sync:
+            try:
+                barrier.wait()
+                with seen_lock:
+                    barrier_passed = True
+            except threading.BrokenBarrierError:
+                pass
+        return True, ""
+
+    def _fake_jax_falsifier(
+        sim_cfg: dict[str, Any],
+        ws: Path,
+        *,
+        adversarial: bool = False,
+        track: str = "gct",
+        red_team: bool = False,
+        timeout_s: int = 60,
+    ) -> dict[str, Any]:
+        assert track == "gct"
+        assert red_team is True
+        assert sim_cfg["k_window"] == 10
+        flags = sum(
+            1
+            for k in (
+                "use_spatial_rope",
+                "bounded_memory",
+                "use_anchor_refresh",
+                "min_parallax_ctrl",
+                "causal_window_align",
+            )
+            if sim_cfg.get(k)
+        )
+        return {
+            "passed": True,
+            "score": 10.0 + flags * 3.0,
+            "ate_meters": 0.4,
+            "max_kv_tokens": 35_000,
+            "flops_giga": 0.3,
+        }
+
+    monkeypatch.setattr(orchestrator, "run_lean_check", _fake_lean_check)
+    monkeypatch.setattr(orchestrator, "run_jax_falsifier", _fake_jax_falsifier)
+
+    cfg = OrchestratorConfig(
+        workspace=workspace,
+        provider="marin",
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        proposer_model="proposer",
+        prover_model="prover",
+        steps=4,
+        repair_rounds=1,
+        workers=2,
+        track="gct",
+        red_team=True,
+    )
+
+    entries = asyncio.run(run_loop(cfg))
+    assert fake_client.closed is True
+    assert barrier_passed is True
+    assert set(seen_candidates) == {"Candidate_w0.lean", "Candidate_w1.lean"}
+    assert list(workspace.glob("Candidate_w*.lean")) == []
+
+    assert [e["step"] for e in entries] == [1, 2, 3, 4]
+    assert all(e["status"] == "VERIFIED" for e in entries)
+    assert all(e["sim_config"]["k_window"] == 10 for e in entries)
+    assert all(e["param_mismatches"] for e in entries)
+
+    ledger_lines = (workspace / "ledger.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(ledger_lines) == 4
+    parsed_ledger = [json.loads(line) for line in ledger_lines]
+    assert {row["step"] for row in parsed_ledger} == {1, 2, 3, 4}
+
+    archive = MAPElitesArchive(workspace / "archive.db")
+    niches = {e["niche_key"] for e in archive.all_elites(track="gct")}
+    assert niches == {"low:compact:tight", "medium:compact:tight", "high:compact:tight"}
+    assert "def k_window" in (workspace / "Candidate.lean").read_text(encoding="utf-8")
+
+
+def test_step_iteration_codesign_track_routes_axioms_and_reconciles_params(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    proposal = {
+        "hypothesis": "elastic tendon energy shaping",
+        "lean_code": (
+            "import Axioms.CoDesign\n"
+            "namespace CoDesignCandidate\n"
+            "def k_t : Float := 15.0\n"
+            "end CoDesignCandidate\n"
+        ),
+        "sim_config": {"k_t": 0.0, "c_t": 1.2, "kp": 24.0},
+    }
+    client = _FakeClient([proposal])
+
+    fake_lean_extract = types.ModuleType("lean_extract")
+
+    def _reconcile(
+        lean_source: str,
+        proposed_config: dict[str, Any],
+        track: str = "gct",
+    ) -> tuple[dict[str, Any], list[str]]:
+        assert track == "codesign"
+        merged = dict(proposed_config)
+        merged["k_t"] = 15.0
+        return merged, ["k_t: proposed=0.0 overridden by lean=15.0"]
+
+    fake_lean_extract.reconcile_sim_config = _reconcile  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "lean_extract", fake_lean_extract)
+
+    jax_calls: list[dict[str, Any]] = []
+
+    def _fake_lean_check(
+        ws: Path,
+        candidate_rel: str = "Candidate.lean",
+        *,
+        expected_axiom_hashes: dict[str, str] | None = None,
+        timeout_s: int = 45,
+    ) -> tuple[bool, str]:
+        assert candidate_rel == "Candidate_w3.lean"
+        return True, ""
+
+    def _fake_jax_falsifier(
+        sim_cfg: dict[str, Any],
+        ws: Path,
+        *,
+        adversarial: bool = False,
+        track: str = "gct",
+        red_team: bool = False,
+        timeout_s: int = 60,
+    ) -> dict[str, Any]:
+        jax_calls.append(
+            {
+                "sim_cfg": sim_cfg,
+                "adversarial": adversarial,
+                "track": track,
+                "red_team": red_team,
+            }
+        )
+        return {
+            "passed": True,
+            "score": 55.0,
+            "cost_of_transport": 0.34,
+            "recovery_rate": 0.96,
+            "max_torque_ratio": 0.72,
+            "friction_violations": 0,
+        }
+
+    monkeypatch.setattr(orchestrator, "run_lean_check", _fake_lean_check)
+    monkeypatch.setattr(orchestrator, "run_jax_falsifier", _fake_jax_falsifier)
+
+    cfg = OrchestratorConfig(
+        workspace=workspace,
+        provider="marin",
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        proposer_model="proposer",
+        prover_model="prover",
+        steps=1,
+        adversarial=True,
+        track="codesign",
+        workers=1,
+    )
+    archive = MAPElitesArchive(workspace / "archive.db")
+    entry = asyncio.run(
+        step_iteration(
+            step_id=7,
+            cfg=cfg,
+            client=client,  # type: ignore[arg-type]
+            archive=archive,
+            axiom_hashes={},
+            worker_id=3,
+        )
+    )
+
+    assert client.seen_messages[0][0]["content"] == CODESIGN_PROPOSER_SYSTEM_PROMPT
+    assert "Axioms/CoDesign.lean" in client.seen_messages[0][1]["content"]
+    assert jax_calls == [
+        {
+            "sim_cfg": {"k_t": 15.0, "c_t": 1.2, "kp": 24.0},
+            "adversarial": True,
+            "track": "codesign",
+            "red_team": False,
+        }
+    ]
+    assert entry["status"] == "VERIFIED"
+    assert entry["track"] == "codesign"
+    assert entry["niche"] == "codesign:ultra:high:compliant"
+    assert entry["param_mismatches"] == ["k_t: proposed=0.0 overridden by lean=15.0"]
+    assert "def k_t" in (workspace / "CoDesignCandidate.lean").read_text(encoding="utf-8")
+    assert not (workspace / "Candidate_w3.lean").exists()
+
+
+def test_parse_args_and_jax_falsifier_track_routing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parsed = parse_args(["--workers", "4", "--track", "codesign", "--adversarial"])
+    assert parsed.workers == 4
+    assert parsed.track == "codesign"
+    assert parsed.adversarial is True
+    assert parsed.red_team is False
+
+    with pytest.raises(SystemExit):
+        parse_args(["--workers", "0"])
+
+    captured_cmds: list[list[str]] = []
+
+    def _fake_subprocess_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured_cmds.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout='{"passed": true, "score": 1.0}', stderr=""
+        )
+
+    monkeypatch.setattr(verify.subprocess, "run", _fake_subprocess_run)
+
+    verify.run_jax_falsifier(
+        {"k_window": 8}, tmp_path, adversarial=True, track="gct", red_team=True
+    )
+    verify.run_jax_falsifier(
+        {"k_window": 8}, tmp_path, adversarial=True, track="gct", red_team=False
+    )
+    verify.run_jax_falsifier(
+        {"k_t": 10.0}, tmp_path, adversarial=True, track="codesign", red_team=True
+    )
+
+    assert captured_cmds[0][1].endswith("falsify_gct.py")
+    assert "--red-team" in captured_cmds[0]
+    assert "--adversarial" not in captured_cmds[0]
+    assert captured_cmds[1][1].endswith("falsify_gct.py")
+    assert "--adversarial" in captured_cmds[1]
+    assert "--red-team" not in captured_cmds[1]
+    assert captured_cmds[2][1].endswith("falsify_codesign.py")
+    assert "--adversarial" in captured_cmds[2]
+    assert "--red-team" not in captured_cmds[2]

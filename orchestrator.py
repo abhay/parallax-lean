@@ -19,23 +19,47 @@ from verify import compute_axiom_hashes, run_jax_falsifier, run_lean_check
 
 PROPOSER_SYSTEM_PROMPT = (
     "You are a formal robotics & 3D vision architect working on the Geometric Context Transformer "
-    "(GCT) formal audit and morphology/control co-design gym. "
+    "(GCT) formal audit gym. "
     "Sample parent mechanisms from the archive and apply categorical mutations "
     "(Add, Substitute, Crossover) to fix GCT failure modes: "
     "(1) unbounded O(T) per-frame KV memory growth, "
     "(2) near-wall anchor scale degeneracy, "
     "(3) train-inference bidirectional vs causal sliding-window mismatch, "
     "(4) temporal Video RoPE OOB degradation on long loops & parallax starvation. "
+    "Declare concrete Lean parameter `def`s matching the simulator schema "
+    "(`k_window`, `compact_bank_cap`, `anchor_refresh_ratio`, `spatial_grid_cell_m`, "
+    "`min_parallax_ratio`, `causal_window_align`) so the Lean proof is the source of truth "
+    "reconciled into JAX simulation. "
     "Output strict JSON with keys: "
     "'hypothesis' (str), "
     "'lean_code' (complete Candidate.lean importing GCTAxioms with zero sorry or custom axioms), "
-    "and 'sim_config' (dict using ONLY these falsify_gct.py keys: "
+    "and 'sim_config' (dict using falsify_gct.py keys: "
     "'use_spatial_rope': bool, 'use_anchor_refresh': bool, 'min_parallax_ctrl': bool, "
-    "'causal_window_align': bool, 'bounded_memory': bool, 'k_window': int)."
+    "'causal_window_align': bool, 'bounded_memory': bool, 'k_window': int, "
+    "'compact_bank_cap': int, 'anchor_refresh_ratio': float, 'spatial_grid_cell_m': float, "
+    "'min_parallax_ratio': float)."
+)
+
+CODESIGN_PROPOSER_SYSTEM_PROMPT = (
+    "You are a formal robotics morphology & control co-design architect. "
+    "Sample parent designs from the archive and apply categorical mutations "
+    "(Add, Substitute, Crossover) to jointly optimize rigid-body dynamics, parallel elastic "
+    "tendon compliance, actuator torque-speed feasibility, unilateral Coulomb friction cones, "
+    "and Lyapunov-stable energy-shaping / PD control. "
+    "Declare concrete Lean parameter `def`s matching the simulator schema "
+    "(`mass`, `length`, `inertia`, `k_t`, `c_t`, `q0`, `tau_max`, `omega_max`, `mu`, "
+    "`kp`, `kd`, `energy_shaping_gain`) so the Lean proof is the source of truth "
+    "reconciled into JAX simulation. "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete CoDesignCandidate.lean importing Axioms.CoDesign with zero sorry or "
+    "custom axioms), "
+    "and 'sim_config' (dict with keys: 'mass', 'length', 'inertia', 'k_t', 'c_t', 'q0', "
+    "'tau_max', 'omega_max', 'mu', 'kp', 'kd', 'energy_shaping_gain')."
 )
 
 PROVER_SYSTEM_PROMPT = (
-    "Fix the Lean 4 proof errors in Candidate.lean. "
+    "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
     "Do not use sorry, admit, native_decide, unsafe, or custom axioms, "
     "and do not weaken or alter theorem statements."
@@ -45,6 +69,45 @@ THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 LEAN_FENCE_RE = re.compile(r"```(?:lean4?|)\s*\n(.*?)```", re.DOTALL)
 JSON_FENCE_RE = re.compile(r"```(?:json|)\s*\n(.*?)```", re.DOTALL)
 REQUEST_TIMEOUT_S = 120.0
+
+
+@dataclass(frozen=True)
+class TrackSpec:
+    name: str
+    axiom_rel: str
+    candidate_rel: str
+    system_prompt: str
+
+
+TRACK_SPECS: dict[str, TrackSpec] = {
+    "gct": TrackSpec(
+        name="gct",
+        axiom_rel="GCTAxioms.lean",
+        candidate_rel="Candidate.lean",
+        system_prompt=PROPOSER_SYSTEM_PROMPT,
+    ),
+    "codesign": TrackSpec(
+        name="codesign",
+        axiom_rel="Axioms/CoDesign.lean",
+        candidate_rel="CoDesignCandidate.lean",
+        system_prompt=CODESIGN_PROPOSER_SYSTEM_PROMPT,
+    ),
+}
+
+DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
+    "mass": 2.0,
+    "length": 0.5,
+    "inertia": 0.6,
+    "k_t": 15.0,
+    "c_t": 2.5,
+    "q0": 0.0,
+    "tau_max": 12.0,
+    "omega_max": 12.0,
+    "mu": 0.7,
+    "kp": 6.0,
+    "kd": 2.0,
+    "energy_shaping_gain": 0.1,
+}
 
 
 @dataclass(frozen=True)
@@ -58,6 +121,30 @@ class OrchestratorConfig:
     steps: int = 50
     repair_rounds: int = 4
     adversarial: bool = False
+    track: str = "gct"
+    workers: int = 1
+    red_team: bool = False
+
+
+def get_track_spec(track: str) -> TrackSpec:
+    """Look up track metadata or fail loudly on unknown track names."""
+    if track not in TRACK_SPECS:
+        raise ValueError(f"Unsupported track {track!r}; expected one of {sorted(TRACK_SPECS)}.")
+    return TRACK_SPECS[track]
+
+
+def reconcile_parameters(
+    lean_source: str,
+    proposed_config: dict[str, Any],
+    *,
+    track: str = "gct",
+) -> tuple[dict[str, Any], list[str]]:
+    """Reconcile proposed sim_config with Lean parameter defs via lean_extract when available."""
+    try:
+        from lean_extract import reconcile_sim_config
+    except ImportError:
+        return dict(proposed_config), []
+    return reconcile_sim_config(lean_source, proposed_config, track=track)
 
 
 def load_dotenv(env_path: Path, environ: dict[str, str] | None = None) -> None:
@@ -169,14 +256,23 @@ async def step_iteration(
     client: AsyncOpenAI,
     archive: MAPElitesArchive,
     axiom_hashes: dict[str, str],
+    *,
+    worker_id: int = 0,
+    state_lock: asyncio.Lock | None = None,
 ) -> dict[str, Any]:
     workspace = cfg.workspace
+    track_spec = get_track_spec(cfg.track)
+    lock = state_lock or asyncio.Lock()
     ledger_path = workspace / "ledger.jsonl"
-    candidate_path = workspace / "Candidate.lean"
-    axioms = (workspace / "GCTAxioms.lean").read_text(encoding="utf-8")
-    history_summary = load_recent_ledger(ledger_path)
-    parents = archive.sample_parents(k=2)
-    archive_summary = archive.format_summary()
+    winner_path = workspace / track_spec.candidate_rel
+    scratch_rel = f"Candidate_w{worker_id}.lean"
+    scratch_path = workspace / scratch_rel
+    axioms = (workspace / track_spec.axiom_rel).read_text(encoding="utf-8")
+
+    async with lock:
+        history_summary = load_recent_ledger(ledger_path)
+        parents = archive.sample_parents(k=2, track=cfg.track)
+        archive_summary = archive.format_summary(track=cfg.track)
 
     parent_block = (
         json.dumps(
@@ -195,18 +291,19 @@ async def step_iteration(
         else "None yet"
     )
 
-    print(f"[Step {step_id}] Proposing via {cfg.provider}/{cfg.proposer_model}...", flush=True)
+    worker_tag = f"[Step {step_id}][W{worker_id}][{cfg.track}]"
+    print(f"{worker_tag} Proposing via {cfg.provider}/{cfg.proposer_model}...", flush=True)
     try:
         proposal = await _request_proposal(
             client,
             cfg.proposer_model,
             [
-                {"role": "system", "content": PROPOSER_SYSTEM_PROMPT},
+                {"role": "system", "content": track_spec.system_prompt},
                 {
                     "role": "user",
                     "content": (
-                        f"Read-only GCTAxioms.lean:\n{axioms}\n\n"
-                        f"MAP-Elites Archive:\n{archive_summary}\n\n"
+                        f"Read-only {track_spec.axiom_rel}:\n{axioms}\n\n"
+                        f"MAP-Elites Archive ({cfg.track}):\n{archive_summary}\n\n"
                         f"Sampled Parents for Mutation/Crossover:\n{parent_block}\n\n"
                         f"Recent Ledger:\n{history_summary}"
                     ),
@@ -217,115 +314,200 @@ async def step_iteration(
         lean_code = extract_lean_code(str(proposal["lean_code"]))
         sim_config = dict(proposal.get("sim_config", {}))
     except Exception as exc:
-        entry = {"step": step_id, "status": "PROPOSER_ERROR", "error": str(exc)[:500]}
-        append_ledger(ledger_path, entry)
-        print(f"[Step {step_id}] PROPOSER_ERROR -> {entry['error']}", flush=True)
-        return entry
-
-    candidate_path.write_text(lean_code, encoding="utf-8")
-
-    lean_ok, diag = run_lean_check(workspace, expected_axiom_hashes=axiom_hashes)
-    for repair_idx in range(1, cfg.repair_rounds + 1):
-        if lean_ok:
-            break
-        print(
-            f"[Step {step_id}] Lean repair {repair_idx}/{cfg.repair_rounds} "
-            f"via {cfg.provider}/{cfg.prover_model}...",
-            flush=True,
-        )
-        try:
-            repair_resp = await client.chat.completions.create(
-                model=cfg.prover_model,
-                messages=[
-                    {"role": "system", "content": PROVER_SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Code:\n{candidate_path.read_text(encoding='utf-8')}\n\n"
-                            f"Lean Diagnostic:\n{diag}"
-                        ),
-                    },
-                ],
-            )
-            repaired = extract_lean_code(repair_resp.choices[0].message.content or "")
-            candidate_path.write_text(repaired, encoding="utf-8")
-            lean_ok, diag = run_lean_check(workspace, expected_axiom_hashes=axiom_hashes)
-        except Exception as exc:
-            diag = f"PROVER_ERROR: {exc}"
-            break
-
-    if not lean_ok:
         entry = {
             "step": step_id,
-            "status": "LEAN_FAIL",
-            "hypothesis": hypothesis,
-            "error": diag[:500],
+            "track": cfg.track,
+            "status": "PROPOSER_ERROR",
+            "error": str(exc)[:500],
         }
-    else:
-        final_lean = candidate_path.read_text(encoding="utf-8")
-        try:
-            sim_res = run_jax_falsifier(sim_config, workspace, adversarial=cfg.adversarial)
-        except Exception as exc:
-            entry = {
-                "step": step_id,
-                "status": "SIM_ERROR",
-                "hypothesis": hypothesis,
-                "error": str(exc)[:500],
-            }
-        else:
-            archived, niche_key = archive.upsert(
-                step_id=step_id,
-                hypothesis=hypothesis,
-                lean_code=final_lean,
-                sim_config=sim_config,
-                sim_result=sim_res,
-            )
-            entry = {
-                "step": step_id,
-                "status": "VERIFIED" if sim_res["passed"] else "FALSIFIED_IN_SIM",
-                "hypothesis": hypothesis,
-                "sim_config": sim_config,
-                "sim": sim_res,
-                "niche": niche_key,
-                "archived": archived,
-            }
+        async with lock:
+            append_ledger(ledger_path, entry)
+        print(f"{worker_tag} PROPOSER_ERROR -> {entry['error']}", flush=True)
+        return entry
 
-    append_ledger(ledger_path, entry)
+    try:
+        scratch_path.write_text(lean_code, encoding="utf-8")
+
+        lean_ok, diag = await asyncio.to_thread(
+            run_lean_check,
+            workspace,
+            scratch_rel,
+            expected_axiom_hashes=axiom_hashes,
+        )
+        for repair_idx in range(1, cfg.repair_rounds + 1):
+            if lean_ok:
+                break
+            print(
+                f"{worker_tag} Lean repair {repair_idx}/{cfg.repair_rounds} "
+                f"via {cfg.provider}/{cfg.prover_model}...",
+                flush=True,
+            )
+            try:
+                repair_resp = await client.chat.completions.create(
+                    model=cfg.prover_model,
+                    messages=[
+                        {"role": "system", "content": PROVER_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Code:\n{scratch_path.read_text(encoding='utf-8')}\n\n"
+                                f"Lean Diagnostic:\n{diag}"
+                            ),
+                        },
+                    ],
+                )
+                repaired = extract_lean_code(repair_resp.choices[0].message.content or "")
+                scratch_path.write_text(repaired, encoding="utf-8")
+                lean_ok, diag = await asyncio.to_thread(
+                    run_lean_check,
+                    workspace,
+                    scratch_rel,
+                    expected_axiom_hashes=axiom_hashes,
+                )
+            except Exception as exc:
+                diag = f"PROVER_ERROR: {exc}"
+                break
+
+        if not lean_ok:
+            entry = {
+                "step": step_id,
+                "track": cfg.track,
+                "status": "LEAN_FAIL",
+                "hypothesis": hypothesis,
+                "error": diag[:500],
+            }
+            async with lock:
+                append_ledger(ledger_path, entry)
+        else:
+            final_lean = scratch_path.read_text(encoding="utf-8")
+            reconciled_cfg, param_mismatches = reconcile_parameters(
+                final_lean,
+                sim_config,
+                track=cfg.track,
+            )
+            try:
+                sim_res = await asyncio.to_thread(
+                    run_jax_falsifier,
+                    reconciled_cfg,
+                    workspace,
+                    adversarial=cfg.adversarial,
+                    track=cfg.track,
+                    red_team=cfg.red_team,
+                )
+            except Exception as exc:
+                entry = {
+                    "step": step_id,
+                    "track": cfg.track,
+                    "status": "SIM_ERROR",
+                    "hypothesis": hypothesis,
+                    "sim_config": reconciled_cfg,
+                    "param_mismatches": param_mismatches,
+                    "error": str(exc)[:500],
+                }
+                async with lock:
+                    append_ledger(ledger_path, entry)
+            else:
+                async with lock:
+                    archived, niche_key = archive.upsert(
+                        step_id=step_id,
+                        hypothesis=hypothesis,
+                        lean_code=final_lean,
+                        sim_config=reconciled_cfg,
+                        sim_result=sim_res,
+                        track=cfg.track,
+                    )
+                    if sim_res.get("passed", False):
+                        winner_path.write_text(final_lean, encoding="utf-8")
+                    entry = {
+                        "step": step_id,
+                        "track": cfg.track,
+                        "status": "VERIFIED" if sim_res["passed"] else "FALSIFIED_IN_SIM",
+                        "hypothesis": hypothesis,
+                        "sim_config": reconciled_cfg,
+                        "param_mismatches": param_mismatches,
+                        "sim": sim_res,
+                        "niche": niche_key,
+                        "archived": archived,
+                    }
+                    append_ledger(ledger_path, entry)
+    finally:
+        scratch_path.unlink(missing_ok=True)
+
     print(
-        f"[Step {step_id}] {entry['status']} -> {entry.get('sim', entry.get('error', ''))}",
+        f"{worker_tag} {entry['status']} -> {entry.get('sim', entry.get('error', ''))}",
         flush=True,
     )
     return entry
 
 
-def run_local_check(workspace: Path, *, adversarial: bool = False) -> int:
+def run_local_check(
+    workspace: Path,
+    *,
+    adversarial: bool = False,
+    track: str = "gct",
+    red_team: bool = False,
+) -> int:
     """Validate local Lean kernel + JAX falsifier pipeline without calling LLM endpoints."""
+    track_spec = get_track_spec(track)
     axiom_hashes = compute_axiom_hashes(workspace)
-    lean_ok, diag = run_lean_check(workspace, expected_axiom_hashes=axiom_hashes)
-    print(f"[Local Lean Gate] ok={lean_ok}")
+    lean_ok, diag = run_lean_check(
+        workspace,
+        track_spec.candidate_rel,
+        expected_axiom_hashes=axiom_hashes,
+    )
+    print(f"[Local Lean Gate:{track}] ok={lean_ok}")
     if not lean_ok:
         print(diag)
         return 1
 
-    baseline = run_jax_falsifier({}, workspace, adversarial=adversarial)
-    fixed = run_jax_falsifier(
-        {
-            "use_spatial_rope": True,
-            "use_anchor_refresh": True,
-            "min_parallax_ctrl": True,
-            "causal_window_align": True,
-            "bounded_memory": True,
-        },
-        workspace,
-        adversarial=adversarial,
-    )
-    print(f"[Local JAX Baseline] {json.dumps(baseline)}")
-    print(f"[Local JAX Fixed]    {json.dumps(fixed)}")
+    if track == "gct":
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="gct",
+            red_team=red_team,
+        )
+        fixed = run_jax_falsifier(
+            {
+                "use_spatial_rope": True,
+                "use_anchor_refresh": True,
+                "min_parallax_ctrl": True,
+                "causal_window_align": True,
+                "bounded_memory": True,
+            },
+            workspace,
+            adversarial=adversarial,
+            track="gct",
+            red_team=red_team,
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="codesign",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_CODESIGN_FIXED_CONFIG,
+            track="codesign",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="codesign",
+        )
+
+    print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
+    print(f"[Local JAX Fixed:{track}]    {json.dumps(fixed)}")
     if baseline["passed"]:
-        print("ERROR: baseline GCT unexpectedly passed falsification.")
+        print(f"ERROR: baseline {track} unexpectedly passed falsification.")
         return 1
     if not fixed["passed"]:
-        print("ERROR: fixed candidate failed falsification.")
+        print(f"ERROR: fixed {track} candidate failed falsification.")
         return 1
     return 0
 
@@ -337,7 +519,17 @@ def _resolve_secret(env_var: str) -> str:
     return secret
 
 
+def _positive_int(raw: str) -> int:
+    value = int(raw)
+    if value < 1:
+        raise argparse.ArgumentTypeError("value must be >= 1")
+    return value
+
+
 def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfig:
+    if args.workers < 1:
+        raise ValueError("--workers must be >= 1")
+    get_track_spec(args.track)
     spec: ProviderSpec = PROVIDERS[args.provider]
     proposer_model, prover_model = spec.resolve_roles(
         proposer_override=args.proposer_model,
@@ -353,10 +545,17 @@ def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfi
         steps=args.steps,
         repair_rounds=args.repair_rounds,
         adversarial=args.adversarial,
+        track=args.track,
+        workers=args.workers,
+        red_team=args.red_team,
     )
 
 
-async def run_loop(cfg: OrchestratorConfig) -> None:
+async def run_loop(cfg: OrchestratorConfig) -> list[dict[str, Any]]:
+    if cfg.workers < 1:
+        raise ValueError("workers must be >= 1")
+    get_track_spec(cfg.track)
+
     axiom_hashes = compute_axiom_hashes(cfg.workspace)
     archive = MAPElitesArchive(cfg.workspace / "archive.db")
     client = AsyncOpenAI(
@@ -370,17 +569,52 @@ async def run_loop(cfg: OrchestratorConfig) -> None:
     if ledger_path.exists():
         start_step = len(ledger_path.read_text(encoding="utf-8").splitlines()) + 1
 
+    queue: asyncio.Queue[int] = asyncio.Queue()
     for offset in range(cfg.steps):
-        await step_iteration(
-            step_id=start_step + offset,
-            cfg=cfg,
-            client=client,
-            archive=archive,
-            axiom_hashes=axiom_hashes,
-        )
+        queue.put_nowait(start_step + offset)
+
+    state_lock = asyncio.Lock()
+
+    async def _worker(worker_id: int) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        while True:
+            try:
+                step_id = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            try:
+                entry = await step_iteration(
+                    step_id=step_id,
+                    cfg=cfg,
+                    client=client,
+                    archive=archive,
+                    axiom_hashes=axiom_hashes,
+                    worker_id=worker_id,
+                    state_lock=state_lock,
+                )
+                entries.append(entry)
+            finally:
+                queue.task_done()
+        return entries
+
+    try:
+        worker_count = min(cfg.workers, cfg.steps)
+        if worker_count <= 0:
+            return []
+        batches = await asyncio.gather(*(_worker(wid) for wid in range(worker_count)))
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            maybe_coro = close()
+            if asyncio.iscoroutine(maybe_coro):
+                await maybe_coro
+
+    all_entries = [entry for batch in batches for entry in batch]
+    all_entries.sort(key=lambda item: int(item["step"]))
+    return all_entries
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="GCT-Robotics neuro-symbolic gym orchestrator")
     parser.add_argument(
         "--provider",
@@ -388,12 +622,29 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_PROVIDER,
         help="Provider name defined in providers.py (marin or inference)",
     )
+    parser.add_argument(
+        "--track",
+        choices=sorted(TRACK_SPECS),
+        default="gct",
+        help="Discovery track: gct (3D vision audit) or codesign (morphology/control)",
+    )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
+    parser.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=1,
+        help="Number of concurrent async discovery workers (>= 1)",
+    )
     parser.add_argument("--repair-rounds", type=int, default=4, help="Max Lean repair loops")
     parser.add_argument(
         "--adversarial",
         action="store_true",
-        help="Run Red-Team adversarial scenario suite in falsify_gct.py",
+        help="Run adversarial scenario suite in the track falsifier",
+    )
+    parser.add_argument(
+        "--red-team",
+        action="store_true",
+        help="Enable Red-Team adversarial search in falsify_gct.py (gct track)",
     )
     parser.add_argument(
         "--check-local",
@@ -402,7 +653,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--proposer-model", help="Override auto-selected proposer model")
     parser.add_argument("--prover-model", help="Override auto-selected prover model")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def main() -> None:
@@ -411,7 +662,14 @@ def main() -> None:
     args = parse_args()
 
     if args.check_local:
-        raise SystemExit(run_local_check(workspace, adversarial=args.adversarial))
+        raise SystemExit(
+            run_local_check(
+                workspace,
+                adversarial=args.adversarial,
+                track=args.track,
+                red_team=args.red_team,
+            )
+        )
 
     cfg = build_config(workspace, args)
     asyncio.run(run_loop(cfg))

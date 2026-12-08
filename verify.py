@@ -162,16 +162,31 @@ def run_lean_check(
     return proc.returncode == 0, diag
 
 
+TRACK_FALSIFIERS: dict[str, str] = {
+    "gct": "falsify_gct.py",
+    "codesign": "falsify_codesign.py",
+}
+
+
 def run_jax_falsifier(
     sim_cfg: dict[str, Any],
     workspace: Path,
     *,
     adversarial: bool = False,
+    track: str = "gct",
+    red_team: bool = False,
     timeout_s: int = 60,
 ) -> dict[str, Any]:
     """Execute Gate 3: isolated JAX falsification subprocess."""
-    cmd = [sys.executable, str(workspace / "falsify_gct.py")]
-    if adversarial:
+    if track not in TRACK_FALSIFIERS:
+        raise ValueError(
+            f"Unsupported track {track!r}; expected one of {sorted(TRACK_FALSIFIERS)}."
+        )
+
+    cmd = [sys.executable, str(workspace / TRACK_FALSIFIERS[track])]
+    if red_team and track == "gct":
+        cmd.append("--red-team")
+    elif adversarial:
         cmd.append("--adversarial")
     cmd.append(json.dumps(sim_cfg))
 

@@ -17,6 +17,7 @@ archive.db-journal
 archive.db-wal
 archive.db-shm
 ledger.jsonl
+Candidate_w*.lean
 
 # Local workflow & session artifacts
 .env

@@ -18,35 +18,70 @@ MECHANISM_FLAGS: tuple[str, ...] = (
 )
 
 
-def compute_niche(sim_config: dict[str, Any], sim_result: dict[str, Any]) -> tuple[str, str, str]:
-    """Map a candidate into a 3D behavioral grid (complexity, memory_tier, ate_tier)."""
-    active_flags = sum(1 for flag in MECHANISM_FLAGS if bool(sim_config.get(flag, False)))
-    if active_flags <= 2:
-        complexity = "low"
-    elif active_flags <= 4:
-        complexity = "medium"
-    else:
-        complexity = "high"
+def compute_niche(
+    sim_config: dict[str, Any],
+    sim_result: dict[str, Any],
+    track: str = "gct",
+) -> tuple[str, str, str]:
+    """Map a candidate into a track-specific 3D behavioral grid."""
+    if track == "gct":
+        active_flags = sum(1 for flag in MECHANISM_FLAGS if bool(sim_config.get(flag, False)))
+        if active_flags <= 2:
+            complexity = "low"
+        elif active_flags <= 4:
+            complexity = "medium"
+        else:
+            complexity = "high"
 
-    max_kv = int(sim_result.get("max_kv_tokens", 0))
-    if max_kv < 40_000:
-        memory_tier = "compact"
-    elif max_kv < 60_000:
-        memory_tier = "bounded"
-    else:
-        memory_tier = "unbounded"
+        max_kv = int(sim_result.get("max_kv_tokens", 0))
+        if max_kv < 40_000:
+            memory_tier = "compact"
+        elif max_kv < 60_000:
+            memory_tier = "bounded"
+        else:
+            memory_tier = "unbounded"
 
-    ate = float(sim_result.get("ate_meters", float("inf")))
-    if ate < 0.5:
-        ate_tier = "tight"
-    elif ate < 1.0:
-        ate_tier = "nominal"
-    elif ate < 1.5:
-        ate_tier = "margin"
-    else:
-        ate_tier = "unsafe"
+        ate = float(sim_result.get("ate_meters", float("inf")))
+        if ate < 0.5:
+            ate_tier = "tight"
+        elif ate < 1.0:
+            ate_tier = "nominal"
+        elif ate < 1.5:
+            ate_tier = "margin"
+        else:
+            ate_tier = "unsafe"
 
-    return complexity, memory_tier, ate_tier
+        return complexity, memory_tier, ate_tier
+
+    if track == "codesign":
+        cot = float(sim_result.get("cost_of_transport", float("inf")))
+        if cot < 0.4:
+            efficiency_tier = "ultra"
+        elif cot < 0.8:
+            efficiency_tier = "efficient"
+        else:
+            efficiency_tier = "heavy"
+
+        recovery_rate = float(sim_result.get("recovery_rate", 0.0))
+        if recovery_rate >= 0.95:
+            robustness_tier = "high"
+        elif recovery_rate >= 0.85:
+            robustness_tier = "medium"
+        else:
+            robustness_tier = "low"
+
+        k_t = float(sim_config.get("k_t", 0.0))
+        compliance_tier = "compliant" if k_t > 0.0 else "rigid"
+
+        return efficiency_tier, robustness_tier, compliance_tier
+
+    raise ValueError(f"Unsupported track {track!r}; expected 'gct' or 'codesign'.")
+
+
+def format_niche_key(dims: tuple[str, str, str], track: str = "gct") -> str:
+    """Format a 3D behavioral coordinate into its canonical archive key."""
+    base = f"{dims[0]}:{dims[1]}:{dims[2]}"
+    return base if track == "gct" else f"{track}:{base}"
 
 
 class MAPElitesArchive:
@@ -67,6 +102,7 @@ class MAPElitesArchive:
                 """
                 CREATE TABLE IF NOT EXISTS elites (
                     niche_key TEXT PRIMARY KEY,
+                    track TEXT NOT NULL DEFAULT 'gct',
                     complexity TEXT NOT NULL,
                     memory_tier TEXT NOT NULL,
                     ate_tier TEXT NOT NULL,
@@ -74,6 +110,7 @@ class MAPElitesArchive:
                     hypothesis TEXT NOT NULL,
                     lean_code TEXT NOT NULL,
                     sim_config_json TEXT NOT NULL,
+                    sim_result_json TEXT NOT NULL DEFAULT '{}',
                     score REAL NOT NULL,
                     ate_meters REAL NOT NULL,
                     max_kv_tokens INTEGER NOT NULL,
@@ -82,6 +119,32 @@ class MAPElitesArchive:
                 )
                 """
             )
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(elites)").fetchall()
+            }
+            if "track" not in existing_cols:
+                conn.execute("ALTER TABLE elites ADD COLUMN track TEXT NOT NULL DEFAULT 'gct'")
+            if "sim_result_json" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE elites ADD COLUMN sim_result_json TEXT NOT NULL DEFAULT '{}'"
+                )
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "niche_key": row["niche_key"],
+            "track": row["track"],
+            "step_id": row["step_id"],
+            "hypothesis": row["hypothesis"],
+            "lean_code": row["lean_code"],
+            "sim_config": json.loads(row["sim_config_json"]),
+            "sim_result": json.loads(row["sim_result_json"]),
+            "score": row["score"],
+            "ate_meters": row["ate_meters"],
+            "max_kv_tokens": row["max_kv_tokens"],
+            "flops_giga": row["flops_giga"],
+            "created_at": row["created_at"],
+        }
 
     def upsert(
         self,
@@ -91,10 +154,11 @@ class MAPElitesArchive:
         lean_code: str,
         sim_config: dict[str, Any],
         sim_result: dict[str, Any],
+        track: str = "gct",
     ) -> tuple[bool, str]:
         """Insert or replace a niche occupant when verified and strictly higher-scoring."""
-        complexity, memory_tier, ate_tier = compute_niche(sim_config, sim_result)
-        niche_key = f"{complexity}:{memory_tier}:{ate_tier}"
+        dim0, dim1, dim2 = compute_niche(sim_config, sim_result, track=track)
+        niche_key = format_niche_key((dim0, dim1, dim2), track=track)
 
         if not sim_result.get("passed", False):
             return False, niche_key
@@ -111,16 +175,21 @@ class MAPElitesArchive:
             conn.execute(
                 """
                 INSERT INTO elites (
-                    niche_key, complexity, memory_tier, ate_tier, step_id,
-                    hypothesis, lean_code, sim_config_json, score,
+                    niche_key, track, complexity, memory_tier, ate_tier, step_id,
+                    hypothesis, lean_code, sim_config_json, sim_result_json, score,
                     ate_meters, max_kv_tokens, flops_giga, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(niche_key) DO UPDATE SET
+                    track = excluded.track,
+                    complexity = excluded.complexity,
+                    memory_tier = excluded.memory_tier,
+                    ate_tier = excluded.ate_tier,
                     step_id = excluded.step_id,
                     hypothesis = excluded.hypothesis,
                     lean_code = excluded.lean_code,
                     sim_config_json = excluded.sim_config_json,
+                    sim_result_json = excluded.sim_result_json,
                     score = excluded.score,
                     ate_meters = excluded.ate_meters,
                     max_kv_tokens = excluded.max_kv_tokens,
@@ -129,63 +198,78 @@ class MAPElitesArchive:
                 """,
                 (
                     niche_key,
-                    complexity,
-                    memory_tier,
-                    ate_tier,
+                    track,
+                    dim0,
+                    dim1,
+                    dim2,
                     step_id,
                     hypothesis,
                     lean_code,
                     json.dumps(sim_config, sort_keys=True),
+                    json.dumps(sim_result, sort_keys=True),
                     score,
-                    float(sim_result["ate_meters"]),
-                    int(sim_result["max_kv_tokens"]),
-                    float(sim_result["flops_giga"]),
+                    float(sim_result.get("ate_meters", 0.0)),
+                    int(sim_result.get("max_kv_tokens", 0)),
+                    float(sim_result.get("flops_giga", 0.0)),
                     datetime.now(UTC).isoformat(),
                 ),
             )
         return True, niche_key
 
-    def all_elites(self) -> list[dict[str, Any]]:
-        """Return all occupied niches ordered by descending score."""
+    def get_elite(self, niche_key: str) -> dict[str, Any] | None:
+        """Fetch a single verified elite by niche_key."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM elites ORDER BY score DESC").fetchall()
-        return [
-            {
-                "niche_key": row["niche_key"],
-                "step_id": row["step_id"],
-                "hypothesis": row["hypothesis"],
-                "lean_code": row["lean_code"],
-                "sim_config": json.loads(row["sim_config_json"]),
-                "score": row["score"],
-                "ate_meters": row["ate_meters"],
-                "max_kv_tokens": row["max_kv_tokens"],
-                "flops_giga": row["flops_giga"],
-                "created_at": row["created_at"],
-            }
-            for row in rows
-        ]
+            row = conn.execute(
+                "SELECT * FROM elites WHERE niche_key = ?",
+                (niche_key,),
+            ).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
+    def all_elites(self, track: str | None = None) -> list[dict[str, Any]]:
+        """Return all occupied niches ordered by descending score, optionally filtered by track."""
+        with self._connect() as conn:
+            if track is None:
+                rows = conn.execute("SELECT * FROM elites ORDER BY score DESC").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM elites WHERE track = ? ORDER BY score DESC",
+                    (track,),
+                ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
 
     def sample_parents(
         self,
         k: int = 2,
         rng: random.Random | None = None,
+        track: str | None = None,
     ) -> list[dict[str, Any]]:
         """Sample up to k distinct occupied niches for categorical mutation or crossover."""
-        elites = self.all_elites()
+        elites = self.all_elites(track=track)
         if len(elites) <= k:
             return elites
         chooser = rng or random.Random()
         return chooser.sample(elites, k)
 
-    def format_summary(self, limit: int = 6) -> str:
+    def format_summary(self, limit: int = 6, track: str | None = None) -> str:
         """Format top archive niches for Proposer context."""
-        elites = self.all_elites()[:limit]
+        elites = self.all_elites(track=track)[:limit]
         if not elites:
             return "Archive empty (no verified niches yet)."
         lines = []
         for e in elites:
-            lines.append(
-                f"- [{e['niche_key']}] score={e['score']} ate={e['ate_meters']}m "
-                f"kv={e['max_kv_tokens']} cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
-            )
+            if e["track"] == "codesign":
+                sim = e["sim_result"]
+                cot = sim.get("cost_of_transport", "n/a")
+                rec = sim.get("recovery_rate", "n/a")
+                torque = sim.get("max_torque_ratio", "n/a")
+                lines.append(
+                    f"- [{e['niche_key']}] score={e['score']} cot={cot} "
+                    f"recovery={rec} torque_ratio={torque} "
+                    f"cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
+                )
+            else:
+                lines.append(
+                    f"- [{e['niche_key']}] score={e['score']} ate={e['ate_meters']}m "
+                    f"kv={e['max_kv_tokens']} cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
+                )
         return "\n".join(lines)
