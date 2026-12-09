@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "Parallax-Lean: Formally Verified Streaming 3D Perception and Closed-Loop Robotics Co-Design"
+message: "If you use parallax-lean or its formal proofs in your work, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: Abhay
+    family-names: Kumar
+version: 0.1.0
+date-released: 2026-12-08
+license: MIT
+repository-code: "https://github.com/abhay/parallax-lean"
+url: "https://github.com/abhay/parallax-lean"
+keywords:
+  - lean4
+  - formal-verification
+  - robotics
+  - 3d-vision
+  - slam
+  - jax
+  - pytorch
+  - mujoco
+  - neuro-symbolic
+  - map-elites

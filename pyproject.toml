@@ -5,14 +5,44 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "parallax-lean"
 version = "0.1.0"
-description = "GCT-Robotics Formal Audit & Co-Design Gym using Lean 4, JAX, and multi-agent Marin orchestration"
+description = "Formal verification and neuro-symbolic co-design for streaming 3D perception and closed-loop robotics in Lean 4, JAX, PyTorch, and MuJoCo"
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Abhay Kumar" }]
 requires-python = ">=3.12,<3.14"
+keywords = [
+    "lean4",
+    "formal-verification",
+    "robotics",
+    "3d-vision",
+    "slam",
+    "jax",
+    "pytorch",
+    "mujoco",
+    "neuro-symbolic",
+    "map-elites",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Robotics",
+]
 dependencies = [
     "jax>=0.5.0",
     "mujoco>=4.1.0",
     "openai>=1.60.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/abhay/parallax-lean"
+Repository = "https://github.com/abhay/parallax-lean"
+Paper = "https://github.com/abhay/parallax-lean/blob/main/paper/parallax_lean.pdf"
+Changelog = "https://github.com/abhay/parallax-lean/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 py-modules = [

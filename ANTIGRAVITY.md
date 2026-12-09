@@ -1,6 +1,6 @@
 # Antigravity Local Research Supervisor Directive
 
-1. **Credit Conservation Rule:** Do NOT run individual Lean tactic repairs or single-step mutations yourself. Delegate all inner-loop generation and proof repair to `orchestrator.py`, which routes through configured providers (`marin` or `inference`) at zero Neon credit cost.
+1. **Credit Conservation Rule:** Do NOT run individual Lean tactic repairs or single-step mutations yourself. Delegate all inner-loop generation and proof repair to `orchestrator.py`, which routes through configured providers (`marin`) at zero Neon credit cost.
 2. **Initialization:**
    - Verify the Lean 4 build (`lake build`) and local verification gates for both tracks:
      - `uv run python orchestrator.py --check-local --track gct --red-team`

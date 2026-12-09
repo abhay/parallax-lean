@@ -1,6 +1,6 @@
 # Contributor & Agent Guide (`parallax-lean`)
 
-This repository contains the fundamental, hardware-agnostic Lean 4 formal proofs, differentiable JAX/PyTorch streaming 3D perception implementations, MuJoCo/JAX co-design gym, and living technical paper for **Verified-GCT**.
+This repository contains the hardware-agnostic Lean 4 formal proofs, differentiable JAX/PyTorch streaming 3D perception implementations (including the **Verified-GCT** formal audit and patch of `Robbyant/lingbot-map`), MuJoCo/JAX co-design gym, and technical paper for **parallax-lean**.
 
 ## Scope & Boundaries
 
@@ -27,10 +27,10 @@ uv run pytest -q
 - **Authoritative Lean-to-Sim extraction:** When modifying candidate structures or adding tracks, keep `lean_extract.py` authoritative so simulator configs always reconcile against the Lean-declared constants.
 - **Keep `Axioms/Discovered.lean` promotion-gated:** Only promote elites that pass both Lean 4 kernel checks and falsification suites via `promote.py`.
 
-## Versioning & Living Paper Workflow
+## Versioning & Technical Paper Workflow
 
-The repository version (`lakefile.toml`, `pyproject.toml`), root `CHANGELOG.md`, and living paper (`paper/verified_gct_and_codesign.tex` + tracked `paper/verified_gct_and_codesign.pdf`) move together:
+The repository version (`lakefile.toml`, `pyproject.toml`), root `CHANGELOG.md`, and technical paper (`paper/parallax_lean.tex` + tracked `paper/parallax_lean.pdf`) move together:
 
-1. Update theorems, benchmarks, and `paper/verified_gct_and_codesign.tex`.
-2. Recompile the tracked PDF with `tectonic paper/verified_gct_and_codesign.tex` and verify zero layout warnings.
+1. Update theorems, benchmarks, and `paper/parallax_lean.tex`.
+2. Recompile the tracked PDF with `tectonic paper/parallax_lean.tex` and verify zero layout warnings.
 3. Bump `version` in `lakefile.toml`, `pyproject.toml`, and the paper header, and add an entry to `CHANGELOG.md`.

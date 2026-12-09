@@ -1,12 +1,12 @@
 # Changelog
 
-All notable changes to `parallax-lean` (Lean 4 proofs, JAX/PyTorch Verified-GCT implementations, MuJoCo/JAX co-design gym, and the versioned living technical paper [paper/verified_gct_and_codesign.pdf](paper/verified_gct_and_codesign.pdf)) are documented here.
+All notable changes to `parallax-lean` (Lean 4 proofs, streaming 3D perception implementations, MuJoCo/JAX co-design gym, and the technical paper [paper/parallax_lean.pdf](paper/parallax_lean.pdf)) are documented here.
 
-Version numbers are kept strictly synchronized across `lakefile.toml`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, and `\paperversion` in `paper/verified_gct_and_codesign.tex`.
+Version numbers are kept strictly synchronized across `lakefile.toml`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, and `\paperversion` in `paper/parallax_lean.tex`.
 
 ## [0.1.0] - 2026-12-08
 
-Initial public open-science release of `parallax-lean` and the merged living technical report (`v0.1.0`).
+Initial public open-science release of `parallax-lean` and the unified technical paper (`v0.1.0`).
 
 ### Lean 4.36 Formal Libraries (`GCTAxioms`, `Axioms`)
 - Added zero-`sorry`, zero-custom-axiom formal audit and constructive resolutions for 4 scaling gaps in Geometric Context Transformers (`GCTAxioms.lean`, `Axioms/GCTAudit.lean`): $O(T)$ KV growth, near-wall $1/s$ gradient blowup, bidirectional-vs-causal window shift, and temporal Video-RoPE loop/horizon crashes.
@@ -19,6 +19,6 @@ Initial public open-science release of `parallax-lean` and the merged living tec
   - Zero-shot `verified_mode=True` delivers +45.8% to +54.4% FPS, 66–82× fewer special KV tokens, and eliminates the $T=1024$ crash on both held-out `freiburg3_long_office_household` and unseen `freiburg2_pioneer_slam`.
   - Added multi-scene gauge-invariant $\mathrm{SE}(3)$ (rotation + translation + pairwise RPE) stride-1 LoRA training (`--mode multi-scene-se3`) and documented controlled ablations across gentle 150-step (-19.9% long-horizon ATE), stride-4 translation-only, and 3-scene short-window $\mathrm{SE}(3)$ regimes.
 
-### Co-Design Gym, Packaging & Living Paper
+### Co-Design Gym, Packaging & Technical Paper
 - Added warm `lean --server` LSP verifier (`lean_worker.py`), warm JAX pool (`jax_worker.py`), authoritative Lean-to-sim extraction (`lean_extract.py`), MuJoCo 4.1 3-link biped track (`assets/biped_3link.xml`, `falsify_biped_mujoco.py`), and Marin multi-agent orchestrator (`orchestrator.py`).
-- Merged the formal audit and streaming implementation manuscripts into the single versioned living paper `paper/verified_gct_and_codesign.tex` + tracked `paper/verified_gct_and_codesign.pdf` (`v0.1.0`), added MIT `LICENSE`, `AGENTS.md`, and simplified `README.md`.
+- Merged the formal audit and streaming implementation manuscripts into the unified technical paper `paper/parallax_lean.tex` + tracked `paper/parallax_lean.pdf` (`v0.1.0`), added MIT `LICENSE`, `AGENTS.md`, and simplified `README.md` with transparent AI-assisted development disclosures.

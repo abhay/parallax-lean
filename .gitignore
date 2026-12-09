@@ -30,9 +30,9 @@ MUJOCO_LOG.TXT
 HANDOFF.md
 .DS_Store
 
-# LaTeX build artifacts & paper bundles (track canonical living paper PDF)
+# LaTeX build artifacts & paper bundles (track canonical paper PDF)
 paper/*.pdf
-!paper/verified_gct_and_codesign.pdf
+!paper/parallax_lean.pdf
 paper/*.tar.gz
 paper/arxiv_paper*/
 paper/*.aux

@@ -129,16 +129,20 @@ def test_release_version_and_living_paper_are_synchronized() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert f"**Version {version}**" in readme
     assert f"(v{version})" in readme
+    assert f"version = {{{version}}}" in readme
 
     changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     changelog_match = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE)
     assert changelog_match is not None
     assert changelog_match.group(1) == version
 
-    paper_tex = (REPO_ROOT / "paper" / "verified_gct_and_codesign.tex").read_text(encoding="utf-8")
+    paper_tex = (REPO_ROOT / "paper" / "parallax_lean.tex").read_text(encoding="utf-8")
     paper_match = re.search(r"\\newcommand\{\\paperversion\}\{([^}]+)\}", paper_tex)
     assert paper_match is not None
     assert paper_match.group(1) == version
 
-    paper_pdf = REPO_ROOT / "paper" / "verified_gct_and_codesign.pdf"
+    paper_pdf = REPO_ROOT / "paper" / "parallax_lean.pdf"
     assert paper_pdf.is_file() and paper_pdf.stat().st_size > 0
+
+    citation = (REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    assert f"version: {version}" in citation
