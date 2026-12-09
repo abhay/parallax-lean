@@ -39,6 +39,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("high", "medium"),
         ("adaptive", "fixed"),
     ),
+    "biped": (
+        ("ultra", "efficient"),
+        ("contracting", "stable"),
+        ("adaptive", "fixed"),
+    ),
 }
 
 
@@ -148,8 +153,31 @@ def compute_niche(
         gain_tier = "adaptive" if beta > 0.0 else "fixed"
         return efficiency_tier, robustness_tier, gain_tier
 
+    if track == "biped":
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if cot < 0.006:
+            efficiency_tier = "ultra"
+        elif cot < 0.020:
+            efficiency_tier = "efficient"
+        else:
+            efficiency_tier = "heavy"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        poincare = float(sim_result.get("median_poincare_ratio", float("inf")))
+        if surv >= 0.95 and poincare <= 1.05:
+            stability_tier = "contracting"
+        elif surv >= 0.85:
+            stability_tier = "stable"
+        else:
+            stability_tier = "unstable"
+
+        beta = float(sim_config.get("adaptive_beta", 0.0))
+        gain_tier = "adaptive" if beta > 0.0 else "fixed"
+        return efficiency_tier, stability_tier, gain_tier
+
     raise ValueError(
-        f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', or 'multilink'."
+        f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
+        "'multilink', or 'biped'."
     )
 
 
@@ -345,14 +373,16 @@ class MAPElitesArchive:
             return "Archive empty (no verified niches yet)."
         lines = []
         for e in elites:
-            if e["track"] in ("codesign", "multilink"):
+            if e["track"] in ("codesign", "multilink", "biped"):
                 sim = e["sim_result"]
-                cot = sim.get("cost_of_transport", "n/a")
-                rec = sim.get("recovery_rate", "n/a")
+                cot = sim.get("cost_of_transport", sim.get("mean_cot", "n/a"))
+                rec = sim.get("survival_rate", sim.get("recovery_rate", "n/a"))
                 torque = sim.get("max_torque_ratio", "n/a")
+                poinc = sim.get("median_poincare_ratio")
+                poinc_str = f" poincare={poinc}" if poinc is not None else ""
                 lines.append(
                     f"- [{e['niche_key']}] score={e['score']} cot={cot} "
-                    f"recovery={rec} torque_ratio={torque} "
+                    f"recovery={rec} torque_ratio={torque}{poinc_str} "
                     f"cfg={json.dumps(e['sim_config'])} | {e['hypothesis']}"
                 )
             elif e["track"] == "coupled":

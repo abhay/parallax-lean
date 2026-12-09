@@ -14,7 +14,7 @@ from benchmark_verified_gct import (
     benchmark_ringbank_loop_revisit,
     benchmark_training_stability,
 )
-from falsify_biped_mujoco import benchmark_biped_mujoco_ablation
+from falsify_biped_mujoco import benchmark_biped_mujoco_ablation, simulate_biped_mujoco
 from falsify_multilink import benchmark_multilink_ablation, simulate_multilink_rollouts
 from gct_verified_jax import (
     GCTModelConfig,
@@ -199,6 +199,40 @@ def test_mujoco_3link_biped_biarticular_adaptive_beats_rigid_pd() -> None:
     assert bi_adapt["mean_cot"] < bi_fixed["mean_cot"] < rigid["mean_cot"]
     assert bi_adapt["survival_rate"] >= rigid["survival_rate"]
     assert bi_adapt["median_poincare_ratio"] < rigid["median_poincare_ratio"]
+
+
+def test_biped_track_extraction_niche_and_gate_contracts() -> None:
+    lean_src = """
+    def m_stance : ℝ := 1.75
+    def m_swing : ℝ := 1.75
+    def m_torso : ℝ := 3.2
+    def k_hip : ℝ := 125.0
+    def k_knee : ℝ := 75.0
+    def k_bi : ℝ := 18.0
+    def c_pas : ℝ := 11.0
+    def ankle_stiff : ℝ := 75.0
+    def ankle_damp : ℝ := 12.0
+    def kp_hip : ℝ := 30.0
+    def kp_knee : ℝ := 20.0
+    def kd_hip : ℝ := 3.0
+    def kd_knee : ℝ := 2.0
+    def adaptive_beta : ℝ := 8.0
+    def gait_amp : ℝ := 0.08
+    def gait_freq : ℝ := 1.2
+    """
+    cfg, mismatches = reconcile_sim_config(lean_src, {"kp_hip": 99.0}, track="biped")
+    assert cfg["kp_hip"] == 30.0
+    assert any("kp_hip" in m for m in mismatches)
+
+    baseline = simulate_biped_mujoco({}, n_episodes=12)
+    assert baseline["passed"] is False
+
+    res = simulate_biped_mujoco(cfg, n_episodes=12)
+    assert res["passed"] is True
+    assert res["survival_rate"] >= 0.85
+    niche = format_niche_key(compute_niche(cfg, res, track="biped"), track="biped")
+    assert niche.startswith("biped:ultra:")
+    assert niche.endswith(":adaptive")
 
 
 def test_umeyama_sim3_recovers_zero_ate_under_similarity_transform() -> None:

@@ -62,6 +62,30 @@ MULTILINK_PARAM_SPECS: dict[str, str] = {
     "omega_max": "float",
 }
 
+BIPED_PARAM_SPECS: dict[str, str] = {
+    "m_stance": "float",
+    "m_swing": "float",
+    "m_torso": "float",
+    "l_leg": "float",
+    "l_torso": "float",
+    "i_stance": "float",
+    "i_swing": "float",
+    "i_torso": "float",
+    "k_hip": "float",
+    "k_knee": "float",
+    "k_bi": "float",
+    "c_pas": "float",
+    "ankle_stiff": "float",
+    "ankle_damp": "float",
+    "kp_hip": "float",
+    "kp_knee": "float",
+    "kd_hip": "float",
+    "kd_knee": "float",
+    "adaptive_beta": "float",
+    "gait_amp": "float",
+    "gait_freq": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -260,6 +284,11 @@ def extract_multilink_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, MULTILINK_PARAM_SPECS)
 
 
+def extract_biped_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete 3-link MuJoCo biped parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, BIPED_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -293,9 +322,12 @@ def reconcile_sim_config(
         lean_params = extract_coupled_params(lean_source)
     elif normalized_track == "multilink":
         lean_params = extract_multilink_params(lean_source)
+    elif normalized_track == "biped":
+        lean_params = extract_biped_params(lean_source)
     else:
         raise ValueError(
-            f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', or 'multilink'."
+            f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
+            "'multilink', or 'biped'."
         )
 
     effective_config = dict(proposed_config)

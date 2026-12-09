@@ -19,7 +19,11 @@ IMMUTABLE_AXIOM_FILES: tuple[str, ...] = (
     "Axioms/CoDesign.lean",
 )
 
-OPTIONAL_IMMUTABLE_AXIOM_FILES: tuple[str, ...] = ("Axioms/Coupled.lean",)
+OPTIONAL_IMMUTABLE_AXIOM_FILES: tuple[str, ...] = (
+    "Axioms/Coupled.lean",
+    "Axioms/MultiLink.lean",
+    "Axioms/Biped3Link.lean",
+)
 
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("sorry", re.compile(r"\bsorry\b")),
@@ -193,6 +197,7 @@ TRACK_FALSIFIERS: dict[str, str] = {
     "codesign": "falsify_codesign.py",
     "coupled": "falsify_coupled.py",
     "multilink": "falsify_multilink.py",
+    "biped": "falsify_biped_mujoco.py",
 }
 
 

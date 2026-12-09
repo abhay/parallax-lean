@@ -129,6 +129,31 @@ MULTILINK_PROPOSER_SYSTEM_PROMPT = (
     "'tau_max', 'omega_max')."
 )
 
+BIPED_PROPOSER_SYSTEM_PROMPT = (
+    "You are an autonomous 3-link bipedal robotics co-design scientist. "
+    "Jointly evolve a 3-link planar biped's physical mass/inertia morphology "
+    "(`m_stance`, `m_swing`, `m_torso`, `l_leg`, `l_torso`, `i_stance`, `i_swing`, `i_torso`), "
+    "passive biarticular/monoarticular/ankle elastic tendons (`k_hip`, `k_knee`, `k_bi`, "
+    "`c_pas`, `ankle_stiff`, `ankle_damp`), cyclic gait parameters (`gait_amp`, `gait_freq`), "
+    "and perception-aware adaptive PD schedule `kp(eps) = kp0 / (1 + beta * eps)` "
+    "(`kp_hip`, `kp_knee`, `kd_hip`, `kd_knee`, `adaptive_beta`) evaluated inside real "
+    "MuJoCo 4.1 multi-body contact physics under randomized friction, payload, and GCT drift. "
+    "Declare concrete Lean parameter `def`s matching the simulator schema so the Lean proof "
+    "is the authoritative source of truth reconciled into MuJoCo simulation. "
+    "Prove 3-link mechanical guarantees (kinetic energy positivity via `kineticEnergy3_nonneg`, "
+    "HZD Poincaré exponential limit-cycle decay via `hzd_biped_exponential_stability`, and "
+    "uniform adaptive drift-torque caps via `adaptive_drift_torque_uniform_bound`). "
+    "Do NOT write a `module` header (use `import Axioms.Biped3Link` / `import Axioms.Coupled`). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete BipedCandidate.lean importing Axioms.Biped3Link and Axioms.Coupled "
+    "with zero sorry or custom axioms), "
+    "and 'sim_config' (dict with keys: 'm_stance', 'm_swing', 'm_torso', 'l_leg', 'l_torso', "
+    "'i_stance', 'i_swing', 'i_torso', 'k_hip', 'k_knee', 'k_bi', 'c_pas', 'ankle_stiff', "
+    "'ankle_damp', 'kp_hip', 'kp_knee', 'kd_hip', 'kd_knee', 'adaptive_beta', "
+    "'gait_amp', 'gait_freq')."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -176,6 +201,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         candidate_rel="MultiLinkCandidate.lean",
         system_prompt=MULTILINK_PROPOSER_SYSTEM_PROMPT,
     ),
+    "biped": TrackSpec(
+        name="biped",
+        axiom_rel="Axioms/Biped3Link.lean",
+        candidate_rel="BipedCandidate.lean",
+        system_prompt=BIPED_PROPOSER_SYSTEM_PROMPT,
+    ),
 }
 
 DEFAULT_CODESIGN_FIXED_CONFIG: dict[str, float] = {
@@ -222,6 +253,30 @@ DEFAULT_MULTILINK_FIXED_CONFIG: dict[str, float] = {
     "adaptive_beta": 6.0,
     "tau_max": 20.0,
     "omega_max": 12.0,
+}
+
+DEFAULT_BIPED_FIXED_CONFIG: dict[str, float] = {
+    "m_stance": 1.75,
+    "m_swing": 1.75,
+    "m_torso": 3.2,
+    "l_leg": 0.84,
+    "l_torso": 0.36,
+    "i_stance": 0.14,
+    "i_swing": 0.14,
+    "i_torso": 0.22,
+    "k_hip": 125.0,
+    "k_knee": 75.0,
+    "k_bi": 18.0,
+    "c_pas": 11.0,
+    "ankle_stiff": 75.0,
+    "ankle_damp": 12.0,
+    "kp_hip": 30.0,
+    "kp_knee": 20.0,
+    "kd_hip": 3.0,
+    "kd_knee": 2.0,
+    "adaptive_beta": 8.0,
+    "gait_amp": 0.08,
+    "gait_freq": 1.2,
 }
 
 
@@ -400,6 +455,14 @@ def build_exploration_directive(
                 "tendons (`k_hip`, `k_knee`, `k_bi`, `k_cubic`, `c_hip`, `c_knee`), and adaptive "
                 "gain scheduling (`kp1`, `kp2`, `kd1`, `kd2`, `adaptive_beta`) to achieve zero "
                 "friction violations, >= 98% recovery, and ultra-low Cost of Transport."
+            )
+        elif track == "biped":
+            guidance = (
+                "Jointly evolve 3-link MuJoCo masses (`m_torso`, `m_stance`, `m_swing`), "
+                "compliant ankle and biarticular hip-knee tendons (`ankle_stiff`, `ankle_damp`, "
+                "`k_hip`, `k_knee`, `k_bi`, `c_pas`), gait cadence (`gait_amp`, `gait_freq`), "
+                "and adaptive gain scheduling (`kp_hip`, `kp_knee`, `adaptive_beta`) to reach "
+                ">= 95% survival, Poincaré ratio <= 1.05, and ultra-low CoT (< 0.006)."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -866,7 +929,7 @@ def run_local_check(
             adversarial=adversarial,
             track="coupled",
         )
-    else:
+    elif track == "multilink":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -884,6 +947,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="multilink",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="biped",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_BIPED_FIXED_CONFIG,
+            track="biped",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="biped",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")

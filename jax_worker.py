@@ -65,6 +65,13 @@ def _worker_main() -> None:
                     result = falsify_multilink.run_adversarial_suite(cfg)
                 else:
                     result = falsify_multilink.simulate_multilink_rollouts(cfg)
+            elif track == "biped":
+                import falsify_biped_mujoco
+
+                if adversarial:
+                    result = falsify_biped_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_biped_mujoco.simulate_biped_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

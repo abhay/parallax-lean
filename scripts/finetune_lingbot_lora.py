@@ -107,6 +107,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--s-floor", type=float, default=1.0)
     parser.add_argument("--window-frames", type=int, default=6)
     parser.add_argument("--scale-frames", type=int, default=2)
+    parser.add_argument("--chunk-stride", type=int, default=1)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output-adapter", type=Path, default=Path("lingbot_verified_lora.pt"))
     parser.add_argument("--output-summary", type=Path, default=None)
@@ -158,6 +159,9 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     optimizer = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=1e-2)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=max(1, args.steps), eta_min=args.lr * 0.05
+    )
     rng = np.random.default_rng(0)
 
     # Pre-decode training frames once into CPU RAM for fast H100 iteration
@@ -169,16 +173,17 @@ def main(argv: list[str] | None = None) -> None:
     loss_history: list[float] = []
     max_grad_norm = 0.0
     t0 = time.perf_counter()
+    c_stride = max(1, args.chunk_stride)
+    span = (args.window_frames - 1) * c_stride + 1
     model.train()
     for step in range(1, args.steps + 1):
-        start = int(rng.integers(0, max(1, len(decoded_frames) - args.window_frames)))
-        chunk_gt = torch.from_numpy(gt_xyz[start : start + args.window_frames]).to(
-            args.device, dtype=torch.float32
-        )
+        start = int(rng.integers(0, max(1, len(decoded_frames) - span)))
+        idxs = [start + k * c_stride for k in range(args.window_frames)]
+        chunk_gt = torch.from_numpy(gt_xyz[idxs]).to(args.device, dtype=torch.float32)
         rel_gt = chunk_gt - chunk_gt[:1]
         raw_scale = rel_gt.norm(dim=-1).mean().clamp(min=1e-3)
         batch = (
-            torch.stack(decoded_frames[start : start + args.window_frames], dim=0)
+            torch.stack([decoded_frames[k] for k in idxs], dim=0)
             .unsqueeze(0)
             .to(args.device, non_blocking=True)
         )
@@ -224,6 +229,7 @@ def main(argv: list[str] | None = None) -> None:
         grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable, max_norm=1.0).item())
         max_grad_norm = max(max_grad_norm, grad_norm)
         optimizer.step()
+        scheduler.step()
 
         loss_val = float(loss.item())
         loss_history.append(loss_val)

@@ -90,14 +90,16 @@ def _ensure_lingbot_and_checkpoint(*, need_checkpoint: bool) -> None:
 def run_lingbot_job(
     mode: str = "audit",
     sequence: str = "freiburg3_long_office_household",
+    eval_sequence: str = "freiburg2_pioneer_slam",
     max_frames: int = 400,
     steps: int = 150,
     rank: int = 16,
     use_spatial_rope: bool = False,
     long_horizon_frames: int = 1040,
+    chunk_stride: int = 4,
 ) -> str:
-    """Execute audit, TUM-RGBD evaluation, LoRA fine-tuning, or full benchmark on H100."""
-    need_ckpt = mode in ("eval-tum", "finetune-lora", "full-benchmark")
+    """Execute audit, TUM-RGBD evaluation, LoRA fine-tuning, or cross-scene benchmark on H100."""
+    need_ckpt = mode in ("eval-tum", "finetune-lora", "full-benchmark", "cross-scene")
     _ensure_lingbot_and_checkpoint(need_checkpoint=need_ckpt)
 
     if mode == "audit":
@@ -281,9 +283,106 @@ def run_lingbot_job(
         cache_vol.commit()
         return rendered
 
+    if mode == "cross-scene":
+        adapter_path = CACHE_DIR / f"lingbot_verified_lora_cs_r{rank}_s{steps}.pt"
+        lora_summary_path = CACHE_DIR / f"lingbot_verified_lora_cs_r{rank}_s{steps}.json"
+        in_scene_path = CACHE_DIR / f"tum_cs_in_{sequence}_{max_frames}.json"
+        in_long_path = CACHE_DIR / f"tum_cs_in_long_{sequence}_{long_horizon_frames}.json"
+        unseen_path = CACHE_DIR / f"tum_cs_unseen_{eval_sequence}_{max_frames}.json"
+        unseen_long_path = (
+            CACHE_DIR / f"tum_cs_unseen_long_{eval_sequence}_{long_horizon_frames}.json"
+        )
+
+        # 1. Train LoRA with strided multi-cell chunks on `sequence` [max_frames+100 :]
+        subprocess.run(
+            [
+                "python",
+                "/workspace/scripts/finetune_lingbot_lora.py",
+                "--lingbot-repo",
+                str(LINGBOT_REPO),
+                "--checkpoint",
+                str(CKPT_PATH),
+                "--sequence",
+                sequence,
+                "--data-root",
+                str(TUM_DIR),
+                "--start-frame",
+                str(max_frames + 100),
+                "--steps",
+                str(steps),
+                "--rank",
+                str(rank),
+                "--lr",
+                "3e-4",
+                "--s-floor",
+                "0.25",
+                "--window-frames",
+                "8",
+                "--scale-frames",
+                "2",
+                "--chunk-stride",
+                str(chunk_stride),
+                "--device",
+                "cuda",
+                "--output-adapter",
+                str(adapter_path),
+                "--output-summary",
+                str(lora_summary_path),
+            ],
+            check=True,
+        )
+
+        # 2. In-scene held-out [0 : max_frames] + long-horizon [0 : 1040]
+        for seq_name, frames_n, out_p, spatial_flag in [
+            (sequence, max_frames, in_scene_path, False),
+            (sequence, long_horizon_frames, in_long_path, True),
+            (eval_sequence, max_frames, unseen_path, False),
+            (eval_sequence, long_horizon_frames, unseen_long_path, True),
+        ]:
+            eval_cmd = [
+                "python",
+                "/workspace/scripts/eval_tum_rgbd.py",
+                "--lingbot-repo",
+                str(LINGBOT_REPO),
+                "--checkpoint",
+                str(CKPT_PATH),
+                "--sequence",
+                seq_name,
+                "--data-root",
+                str(TUM_DIR),
+                "--start-frame",
+                "0",
+                "--max-frames",
+                str(frames_n),
+                "--lora-adapter",
+                str(adapter_path),
+                "--lora-rank",
+                str(rank),
+                "--device",
+                "cuda",
+                "--output",
+                str(out_p),
+            ]
+            if spatial_flag:
+                eval_cmd.append("--use-spatial-rope")
+            subprocess.run(eval_cmd, check=True)
+
+        combined = {
+            "lora_training": json.loads(lora_summary_path.read_text(encoding="utf-8")),
+            "in_scene_heldout": json.loads(in_scene_path.read_text(encoding="utf-8")),
+            "in_scene_long": json.loads(in_long_path.read_text(encoding="utf-8")),
+            "unseen_scene_heldout": json.loads(unseen_path.read_text(encoding="utf-8")),
+            "unseen_scene_long": json.loads(unseen_long_path.read_text(encoding="utf-8")),
+        }
+        out_path = CACHE_DIR / f"cross_scene_{sequence}_to_{eval_sequence}_s{steps}.json"
+        rendered = json.dumps(combined, indent=2) + "\n"
+        out_path.write_text(rendered, encoding="utf-8")
+        cache_vol.commit()
+        return rendered
+
     raise ValueError(
         f"Unsupported mode {mode!r}; expected 'audit', 'eval-tum', "
-        "'finetune-lora', or 'full-benchmark'."
+        "'finetune-lora', 'full-benchmark', or 'cross-scene'."
     )
 
 
@@ -291,19 +390,23 @@ def run_lingbot_job(
 def main(
     mode: str = "audit",
     sequence: str = "freiburg3_long_office_household",
+    eval_sequence: str = "freiburg2_pioneer_slam",
     max_frames: int = 400,
     steps: int = 150,
     rank: int = 16,
     use_spatial_rope: bool = False,
     long_horizon_frames: int = 1040,
+    chunk_stride: int = 4,
 ) -> None:
     result = run_lingbot_job.remote(
         mode=mode,
         sequence=sequence,
+        eval_sequence=eval_sequence,
         max_frames=max_frames,
         steps=steps,
         rank=rank,
         use_spatial_rope=use_spatial_rope,
         long_horizon_frames=long_horizon_frames,
+        chunk_stride=chunk_stride,
     )
     print(result, end="")
