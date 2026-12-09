@@ -4,8 +4,10 @@ Evaluates a general, hardware-agnostic, free-floating 12-DOF quadruped with
 co-designable leg morphology (`l_thigh`, `l_shin`, `half_length`, `half_width`)
 traversing:
   - Asymmetric split left/right 3D step blocks (`tile_0_l/r .. tile_7_l/r`)
-  - A tall mid-course climb ledge (`10.5-13.0 cm` std, `12.5-15.0 cm` adv) requiring
-    certified Trot <-> 3-Foot Static Crawl mode switching (`gait_mode_switch_safe`)
+  - A tall mid-course climb ledge (`10.5-13.0 cm` std) or two-step staircase climb &
+    descent (`21-25 cm` peak adv) requiring certified Trot <-> 3-Foot Static Crawl
+    mode switching (`gait_mode_switch_safe`), terrain-aligned pitch (`k_climb_pitch`),
+    and edge-avoidance foothold placement (`edge_avoid_margin`)
   - Commanded omnidirectional yaw heading turns (`psi_cmd(t)`)
   - Runtime Jacobian-transpose GRF stance control (`tau = -J^T F_proj`) with
     Lean-certified Coulomb friction-cone projection (`friction_cone_projection_safe`)
@@ -36,7 +38,7 @@ N_TILE_PAIRS = 8
 TILE_X0 = 0.65
 TILE_STRIDE = 0.40
 TILE_HALF_X = 0.20
-TILE_HALF_Z = 0.10
+TILE_HALF_Z = 0.14
 FOOT_RADIUS = 0.022
 
 MAX_ABD_TORQUE = 24.0
@@ -84,6 +86,9 @@ DEFAULT_RIGID_CLIMB_BASELINE: dict[str, float] = {
     "stance_pd_scale": 0.65,
     "grf_td_ramp": 0.0,
     "climb_lift_delay": 0.0,
+    "k_climb_pitch": 0.0,
+    "edge_avoid_margin": 0.0,
+    "grf_fn_ratio": 0.92,
     # Joint PD gains (swing + soft stance impedance)
     "kp_abd": 85.0,
     "kd_abd": 3.5,
@@ -150,6 +155,9 @@ VERIFIED_GRF_CRAWL_SEED: dict[str, float] = {
     "stance_pd_scale": 0.58,
     "grf_td_ramp": 0.06,
     "climb_lift_delay": 0.18,
+    "k_climb_pitch": 0.55,
+    "edge_avoid_margin": 0.032,
+    "grf_fn_ratio": 0.68,
     "kp_abd": 60.0,
     "kd_abd": 3.6,
     "kp_hip": 74.0,
@@ -271,6 +279,7 @@ def _simulate_quadruped_climb_episode(
     slope_roll_max: float = 0.055,
     asym_step_max: float = 0.055,
     ledge_height_range: tuple[float, float] = (0.105, 0.130),
+    two_step_course: bool = False,
     yaw_cmd_max_rad: float = 0.36,
     raw_z_err_max: float = 0.020,
     blackout_dur_s: float = 0.26,
@@ -280,7 +289,7 @@ def _simulate_quadruped_climb_episode(
     ]
     | None = None,
 ) -> dict[str, Any]:
-    """Run one 6.0 s episode across asymmetric 3D steps, a tall climb ledge, and yaw turn."""
+    """Run one episode across asymmetric 3D steps, tall ledge or two-step stairs, and yaw turn."""
     data = mujoco.MjData(model)
 
     mu = float(rng.uniform(*mu_range))
@@ -305,12 +314,25 @@ def _simulate_quadruped_climb_episode(
     tile_heights_lr[1, 1] = max(0.0, tile_heights_lr[1, 0] - float(rng.uniform(0.020, 0.040)))
     tile_heights_lr[2, 0] = max(0.0, tile_heights_lr[2, 1] - float(rng.uniform(0.020, 0.040)))
     ledge_h = float(rng.uniform(*ledge_height_range))
-    # Tall climb platform across tiles 3 & 4 (with mild L/R cross-asymmetry)
     ledge_asym = float(rng.uniform(-0.015, 0.015))
-    tile_heights_lr[3, 0] = ledge_h
-    tile_heights_lr[3, 1] = max(0.08, ledge_h + ledge_asym)
-    tile_heights_lr[4, 0] = ledge_h
-    tile_heights_lr[4, 1] = max(0.08, ledge_h + ledge_asym)
+    if two_step_course:
+        # Two-step staircase climb & descent:
+        # tile_3 = Step 1 riser (~10-11.5 cm), tile_4 = Step 2 peak (~17.5-20.0 cm),
+        # tile_5 = controlled step-down terrace (~9-11 cm) -> uneven landing tiles 6..7.
+        step1_h = float(rng.uniform(0.50, 0.58)) * ledge_h
+        step_down_h = float(rng.uniform(0.46, 0.56)) * ledge_h
+        tile_heights_lr[3, 0] = step1_h
+        tile_heights_lr[3, 1] = max(0.07, step1_h + ledge_asym)
+        tile_heights_lr[4, 0] = ledge_h
+        tile_heights_lr[4, 1] = min(0.27, max(0.14, ledge_h + ledge_asym))
+        tile_heights_lr[5, 0] = step_down_h
+        tile_heights_lr[5, 1] = max(0.06, step_down_h - ledge_asym)
+    else:
+        # Single tall climb platform across tiles 3 & 4 (with mild L/R cross-asymmetry)
+        tile_heights_lr[3, 0] = ledge_h
+        tile_heights_lr[3, 1] = max(0.08, ledge_h + ledge_asym)
+        tile_heights_lr[4, 0] = ledge_h
+        tile_heights_lr[4, 1] = max(0.08, ledge_h + ledge_asym)
 
     # Commanded heading turn after clearing the climb ledge (`psi_cmd` ramps smoothly)
     yaw_target_final = float(
@@ -408,6 +430,9 @@ def _simulate_quadruped_climb_episode(
     stance_pd_scale = float(np.clip(cfg.get("stance_pd_scale", 0.65), 0.05, 0.85))
     grf_td_ramp = float(np.clip(cfg.get("grf_td_ramp", 0.0), 0.0, 0.25))
     climb_lift_delay = float(np.clip(cfg.get("climb_lift_delay", 0.0), 0.0, 0.35))
+    k_climb_pitch = float(np.clip(cfg.get("k_climb_pitch", 0.0), 0.0, 1.20))
+    edge_avoid_margin = float(np.clip(cfg.get("edge_avoid_margin", 0.0), 0.0, 0.08))
+    grf_fn_ratio = float(np.clip(cfg.get("grf_fn_ratio", 0.92), 0.45, 0.95))
 
     kp_abd = float(np.clip(cfg.get("kp_abd", 85.0), 20.0, 160.0))
     kd_abd = float(np.clip(cfg.get("kd_abd", 3.5), 1.0, 12.0))
@@ -542,11 +567,13 @@ def _simulate_quadruped_climb_episode(
         in_crawl_mode = False
         crawl_steps = 0
         ledge_cleared = False
+        pitch_ref_filt = 0.0
 
         active_work = 0.0
         peak_torque_ratio = 0.0
         torque_ratio_sq_sum = 0.0
         torque_ratio_count = 0
+        step_torque_peaks: list[float] = []
         peak_roll_rad = 0.0
         peak_pitch_rad = 0.0
         peak_yaw_err_rad = 0.0
@@ -664,15 +691,23 @@ def _simulate_quadruped_climb_episode(
             max_step_delta = max(
                 max(0.0, h_est_leg[leg] - h_under_leg[leg]) for leg, *_ in LEG_SPECS
             )
+            max_drop_delta = max(
+                max(0.0, h_under_leg[leg] - h_td_leg[leg]) for leg, *_ in LEG_SPECS
+            )
             max_h_est = max(h_est_leg.values())
             want_crawl = (
                 (max_step_delta + eff_eps_z_live > h_trot_max)
+                or (max_drop_delta > 1.15 * h_trot_max)
                 or (max_h_est > 1.25 * h_trot_max and min(h_under_leg.values()) < 0.5 * max_h_est)
                 or (cam_cov < 0.55)
             )
             if want_crawl:
                 in_crawl_mode = True
-            elif in_crawl_mode and max_step_delta + eff_eps_z_live < 0.72 * h_trot_max:
+            elif (
+                in_crawl_mode
+                and max_step_delta + eff_eps_z_live < 0.72 * h_trot_max
+                and max_drop_delta < 0.85 * h_trot_max
+            ):
                 in_crawl_mode = False
 
             if in_crawl_mode:
@@ -694,16 +729,30 @@ def _simulate_quadruped_climb_episode(
             kp_p_eff = (kp_pitch_z / (1.0 + beta_pitch * abs(eps_p_t))) * bo_scale
             kp_y_eff = (kp_yaw / (1.0 + beta_yaw * abs(eps_y_t))) * bo_scale
 
+            # Terrain-aligned climb/descent pitch feed-forward
+            # (`terrain_pitch_climb_clearance_safe`): pitch nose up on ascent, down on descent.
+            if k_climb_pitch > 1e-4:
+                h_front_ref = 0.25 * (
+                    h_under_leg["fl"] + h_td_leg["fl"] + h_under_leg["fr"] + h_td_leg["fr"]
+                )
+                h_rear_ref = 0.5 * (h_under_leg["rl"] + h_under_leg["rr"])
+                slope_est = (h_front_ref - h_rear_ref) / max(0.30, 2.0 * half_length)
+                pitch_ref_raw = max(-0.26, min(0.26, -k_climb_pitch * slope_est))
+                pitch_ref_filt += 0.08 * (pitch_ref_raw - pitch_ref_filt)
+            else:
+                pitch_ref_filt = 0.0
+
+            pitch_err_meas = last_pitch_meas - pitch_ref_filt
             yaw_err_meas = last_yaw_meas - psi_cmd
             dz_roll = max(-0.075, min(0.075, kp_r_eff * last_roll_meas + kd_roll_z * last_wx_meas))
             dz_pitch = max(
-                -0.085, min(0.085, kp_p_eff * last_pitch_meas + kd_pitch_z * last_wy_meas)
+                -0.085, min(0.085, kp_p_eff * pitch_err_meas + kd_pitch_z * last_wy_meas)
             )
             yaw_cmd = max(-0.22, min(0.22, kp_y_eff * yaw_err_meas + kd_yaw * last_wz_meas))
 
             h_mean = 0.25 * sum(h_under_leg.values())
             # Proactive climb pre-lift raises trunk clearance smoothly when approaching tall ledges
-            z_climb_boost = min(0.045, 0.30 * max(0.0, max_h_est - h_mean)) if use_grf else 0.0
+            z_climb_boost = min(0.055, 0.35 * max(0.0, max_h_est - h_mean)) if use_grf else 0.0
             z_target_trunk = min(0.88 * (l_thigh + l_shin), z_stand + z_climb_boost)
 
             # External disturbances
@@ -757,6 +806,7 @@ def _simulate_quadruped_climb_episode(
                 - grf_kd_z * vz_world
             ) / n_stance
 
+            step_max_ratio = 0.0
             for leg_idx, (leg, x_sign, y_sign, _, _) in enumerate(LEG_SPECS):
                 phi, in_stance = leg_phases[leg_idx]
 
@@ -774,6 +824,13 @@ def _simulate_quadruped_climb_episode(
                 x_yaw_off = -y_sign * 0.14 * yaw_cmd
                 x_td = x_td_base + x_yaw_off
                 x_lo = x_lo_base + x_yaw_off
+                # Edge-avoidance foothold placement (`foothold_edge_avoidance_safe`):
+                # pull back cleanly before a vertical riser face, or commit firmly past the lip.
+                if not in_stance and edge_avoid_margin > 1e-4:
+                    if h_peak - h_end > 0.038:
+                        x_td = max(0.02, x_td - edge_avoid_margin)
+                    elif h_end - h_start > 0.038:
+                        x_td = min(0.160, x_td + 0.55 * edge_avoid_margin)
 
                 if in_stance:
                     u_st = phi / cur_duty
@@ -843,7 +900,18 @@ def _simulate_quadruped_climb_episode(
                     q_abd_des = math.atan2(y_place, max(0.20, z_stand))
 
                 q_abd_des = max(-0.48, min(0.48, q_abd_des))
-                q_hip_des, q_knee_des = _solve_leg_ik_len(x_des, z_des, l_thigh, l_shin)
+                # Rotate gravity-aligned foot target by the smooth commanded climb pitch
+                # (`pitch_ref_filt`) so nose-up/down pitch stays centered over CoM without
+                # coupling noisy IMU pitch drift into swing/stance IK.
+                if k_climb_pitch > 1e-4:
+                    cp_b = math.cos(pitch_ref_filt)
+                    sp_b = math.sin(pitch_ref_filt)
+                    x_ik = cp_b * x_des - sp_b * z_des
+                    z_ik = sp_b * x_des + cp_b * z_des
+                else:
+                    x_ik = x_des
+                    z_ik = z_des
+                q_hip_des, q_knee_des = _solve_leg_ik_len(x_ik, z_ik, l_thigh, l_shin)
 
                 qf = q_cmd_filt[leg]
                 qf[0] += alpha_filt * (q_abd_des - qf[0])
@@ -861,15 +929,15 @@ def _simulate_quadruped_climb_episode(
 
                 if in_stance and use_grf:
                     # Runtime GRF friction-cone allocator (`tau = -J^T F_proj`) with
-                    # touchdown impact ramp and compliant stance PD
-                    # (`compliant_grf_torque_unsaturated`).
+                    # touchdown impact ramp, co-designed normal-force cap (`grf_fn_ratio`),
+                    # and compliant stance PD (`grf_normal_cap_torque_headroom`).
                     u_st = phi / cur_duty
                     td_ramp = (
                         math.sin(0.5 * math.pi * min(1.0, u_st / grf_td_ramp))
                         if grf_td_ramp > 1e-4
                         else 1.0
                     )
-                    fn_max = 0.92 * total_mass * GRAVITY
+                    fn_max = grf_fn_ratio * total_mass * GRAVITY
                     fn_leg = min(
                         fn_max,
                         max(
@@ -879,16 +947,19 @@ def _simulate_quadruped_climb_episode(
                                 - y_sign
                                 * (grf_k_roll * grf_r_scale * last_roll_meas + 12.0 * last_wx_meas)
                                 + x_sign
-                                * (
-                                    grf_k_pitch * grf_p_scale * last_pitch_meas
-                                    + 14.0 * last_wy_meas
-                                )
+                                * (grf_k_pitch * grf_p_scale * pitch_err_meas + 14.0 * last_wy_meas)
                             )
                             * (0.55 + 0.45 * td_ramp),
                         ),
                     )
+                    fx_slope = (
+                        total_mass * GRAVITY * math.sin(-pitch_ref_filt) / n_stance
+                        if k_climb_pitch > 1e-4
+                        else 0.0
+                    )
                     fx_des = (
                         grf_kx * (v_cmd - last_vx_meas) / n_stance
+                        + fx_slope
                         + y_sign * grf_k_yaw * grf_y_scale * yaw_err_meas
                     ) * td_ramp
                     fy_des = (
@@ -903,20 +974,15 @@ def _simulate_quadruped_climb_episode(
                     tau_a_ff, tau_h_ff, tau_k_ff = _jacobian_transpose_grf(
                         q_h, q_k, l_thigh, l_shin, z_eff, fx_proj, fy_proj, fn_leg
                     )
+                    st_pd = stance_pd_scale * (0.55 + 0.45 * td_ramp)
                     tau_a = (
-                        tau_a_ff
-                        + stance_pd_scale * kp_abd * (qf[0] - q_a)
-                        - (kd_abd + 0.55 * c_bo) * dq_a
+                        tau_a_ff + st_pd * kp_abd * (qf[0] - q_a) - (kd_abd + 0.55 * c_bo) * dq_a
                     )
                     tau_h = (
-                        tau_h_ff
-                        + stance_pd_scale * kp_hip * (qf[1] - q_h)
-                        - (kd_hip + 0.70 * c_bo) * dq_h
+                        tau_h_ff + st_pd * kp_hip * (qf[1] - q_h) - (kd_hip + 0.70 * c_bo) * dq_h
                     )
                     tau_k = (
-                        tau_k_ff
-                        + stance_pd_scale * kp_knee * (qf[2] - q_k)
-                        - (kd_knee + 0.70 * c_bo) * dq_k
+                        tau_k_ff + st_pd * kp_knee * (qf[2] - q_k) - (kd_knee + 0.70 * c_bo) * dq_k
                     )
                 else:
                     tau_a = kp_abd * (qf[0] - q_a) - (kd_abd + 0.55 * c_bo) * dq_a
@@ -933,6 +999,7 @@ def _simulate_quadruped_climb_episode(
                 tau_h = max(-MAX_HIP_TORQUE, min(MAX_HIP_TORQUE, tau_h))
                 tau_k = max(-MAX_KNEE_TORQUE, min(MAX_KNEE_TORQUE, tau_k))
                 peak_torque_ratio = max(peak_torque_ratio, min(1.0, raw_ratio))
+                step_max_ratio = max(step_max_ratio, min(1.0, raw_ratio))
                 torque_ratio_sq_sum += (
                     (tau_a / MAX_ABD_TORQUE) ** 2
                     + (tau_h / MAX_HIP_TORQUE) ** 2
@@ -949,6 +1016,7 @@ def _simulate_quadruped_climb_episode(
                     max(0.0, tau_a * dq_a) + max(0.0, tau_h * dq_h) + max(0.0, tau_k * dq_k)
                 ) * dt
 
+            step_torque_peaks.append(step_max_ratio)
             mujoco.mj_step(model, data)
 
             if step % 4 == 0:
@@ -1000,6 +1068,9 @@ def _simulate_quadruped_climb_episode(
             "forward_x_m": forward_x,
             "cot": cot,
             "peak_torque_ratio": peak_torque_ratio,
+            "p99_torque_ratio": float(np.percentile(step_torque_peaks, 99))
+            if step_torque_peaks
+            else 0.0,
             "rms_torque_ratio": math.sqrt(torque_ratio_sq_sum / max(1, torque_ratio_count)),
             "peak_roll_deg": math.degrees(peak_roll_rad),
             "peak_pitch_deg": math.degrees(peak_pitch_rad),
@@ -1035,6 +1106,8 @@ def evaluate_quadruped_climb_mujoco(
     slope_roll_max: float = 0.055,
     asym_step_max: float = 0.055,
     ledge_height_range: tuple[float, float] = (0.105, 0.130),
+    two_step_course: bool = False,
+    duration_s: float = 6.5,
     yaw_cmd_max_rad: float = 0.36,
     raw_z_err_max: float = 0.020,
     blackout_dur_s: float = 0.26,
@@ -1049,6 +1122,7 @@ def evaluate_quadruped_climb_mujoco(
             model,
             cfg=merged,
             rng=rng,
+            duration_s=duration_s,
             mu_range=mu_range,
             payload_range=payload_range,
             drift_max=drift_max,
@@ -1058,6 +1132,7 @@ def evaluate_quadruped_climb_mujoco(
             slope_roll_max=slope_roll_max,
             asym_step_max=asym_step_max,
             ledge_height_range=ledge_height_range,
+            two_step_course=two_step_course,
             yaw_cmd_max_rad=yaw_cmd_max_rad,
             raw_z_err_max=raw_z_err_max,
             blackout_dur_s=blackout_dur_s,
@@ -1071,6 +1146,7 @@ def evaluate_quadruped_climb_mujoco(
     min_forward_x = float(np.min([e["forward_x_m"] for e in episodes]))
     mean_cot = float(np.mean([e["cot"] for e in episodes]))
     max_torque_ratio = float(np.max([e["peak_torque_ratio"] for e in episodes]))
+    mean_p99_torque_ratio = float(np.mean([e["p99_torque_ratio"] for e in episodes]))
     mean_rms_torque_ratio = float(np.mean([e["rms_torque_ratio"] for e in episodes]))
     med_peak_roll_deg = float(np.median([e["peak_roll_deg"] for e in episodes]))
     med_peak_pitch_deg = float(np.median([e["peak_pitch_deg"] for e in episodes]))
@@ -1104,9 +1180,11 @@ def evaluate_quadruped_climb_mujoco(
         + 40.0 * climb_rate
         + (20.0 if surv >= 1.0 and climb_rate >= 1.0 else 0.0)
         + (12.0 if max_torque_ratio <= 0.85 else 0.0)
+        + (8.0 if mean_p99_torque_ratio <= 0.78 else 0.0)
         + 15.0 * min(mean_forward_x, 4.2)
         + 34.0 / (0.25 + mean_cot)
-        - 26.0 * max_torque_ratio
+        - 20.0 * max_torque_ratio
+        - 18.0 * mean_p99_torque_ratio
         - 30.0 * mean_rms_torque_ratio
         - 0.38 * med_peak_yaw_err_deg
         - 0.045 * mean_slip_per_ep
@@ -1125,6 +1203,7 @@ def evaluate_quadruped_climb_mujoco(
         "mean_cot": round(mean_cot, 4),
         "cost_of_transport": round(mean_cot, 4),
         "max_torque_ratio": round(max_torque_ratio, 4),
+        "mean_p99_torque_ratio": round(mean_p99_torque_ratio, 4),
         "mean_rms_torque_ratio": round(mean_rms_torque_ratio, 4),
         "median_peak_roll_deg": round(med_peak_roll_deg, 2),
         "median_peak_pitch_deg": round(med_peak_pitch_deg, 2),
@@ -1148,20 +1227,22 @@ def simulate_quadruped_climb_mujoco(
 
 
 def run_adversarial_suite(cfg: dict[str, float], *, n_episodes: int = 20) -> dict[str, Any]:
-    """Adversarial climb suite: 13.5-16.5 cm tall ledges, asymmetric steps, 50 N push, 9 Nm yaw."""
+    """Adversarial two-step climb & descent staircase (21-25 cm peak), 55 N push, 9 Nm yaw."""
     return evaluate_quadruped_climb_mujoco(
         cfg,
         n_episodes=n_episodes,
         seed=42,
+        duration_s=7.4,
         mu_range=(0.40, 0.92),
         payload_range=(0.82, 1.18),
         drift_max=0.085,
-        lat_push_max_n=50.0,
+        lat_push_max_n=55.0,
         sag_push_max_n=28.0,
         yaw_push_max_nm=9.0,
         slope_roll_max=0.070,
         asym_step_max=0.070,
-        ledge_height_range=(0.135, 0.165),
+        ledge_height_range=(0.210, 0.250),
+        two_step_course=True,
         yaw_cmd_max_rad=0.45,
         raw_z_err_max=0.025,
         blackout_dur_s=0.32,
@@ -1182,6 +1263,9 @@ def benchmark_quadruped_climb_ablation(n_episodes: int = 12) -> list[dict[str, A
                 "stance_pd_scale": 0.65,
                 "grf_td_ramp": 0.0,
                 "climb_lift_delay": 0.0,
+                "k_climb_pitch": 0.0,
+                "edge_avoid_margin": 0.0,
+                "grf_fn_ratio": 0.92,
                 "h_trot_max": 0.40,
                 "step_clear_margin": 0.002,
                 "swing_lift": 0.035,

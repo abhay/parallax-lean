@@ -9,6 +9,7 @@ from archive import compute_niche, format_niche_key
 from falsify_quadruped_climb_mujoco import (
     MODEL_XML,
     benchmark_quadruped_climb_ablation,
+    evaluate_quadruped_climb_mujoco,
     simulate_quadruped_climb_mujoco,
 )
 from lean_extract import reconcile_sim_config
@@ -66,7 +67,10 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
     def stance_pd_scale : ℝ := 0.58
     def grf_td_ramp : ℝ := 0.06
     def climb_lift_delay : ℝ := 0.18
-    def kp_abd : ℝ := 56.0
+    def k_climb_pitch : ℝ := 0.45
+    def edge_avoid_margin : ℝ := 0.032
+    def grf_fn_ratio : ℝ := 0.68
+    def kp_abd : ℝ := 60.0
     def kd_abd : ℝ := 3.4
     def kp_hip : ℝ := 70.0
     def kd_hip : ℝ := 3.8
@@ -107,6 +111,9 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
             "h_trot_max": 0.40,
             "stance_pd_scale": 0.80,
             "climb_lift_delay": 0.0,
+            "k_climb_pitch": 0.0,
+            "edge_avoid_margin": 0.0,
+            "grf_fn_ratio": 0.92,
         },
         track="quadruped_climb",
     )
@@ -116,15 +123,31 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
     assert cfg["h_trot_max"] == 0.078
     assert cfg["stance_pd_scale"] == 0.58
     assert cfg["climb_lift_delay"] == 0.18
+    assert cfg["k_climb_pitch"] == 0.45
+    assert cfg["edge_avoid_margin"] == 0.032
+    assert cfg["grf_fn_ratio"] == 0.68
     assert any("use_grf_cone_proj" in m for m in mismatches)
     assert any("grf_mu_est" in m for m in mismatches)
     assert any("l_thigh" in m for m in mismatches)
     assert any("h_trot_max" in m for m in mismatches)
     assert any("stance_pd_scale" in m for m in mismatches)
     assert any("climb_lift_delay" in m for m in mismatches)
+    assert any("k_climb_pitch" in m for m in mismatches)
+    assert any("edge_avoid_margin" in m for m in mismatches)
+    assert any("grf_fn_ratio" in m for m in mismatches)
 
     res = simulate_quadruped_climb_mujoco(cfg, n_episodes=10)
     assert res["passed"] is True
+    two_step = evaluate_quadruped_climb_mujoco(
+        cfg,
+        n_episodes=4,
+        seed=42,
+        duration_s=7.2,
+        ledge_height_range=(0.21, 0.24),
+        two_step_course=True,
+    )
+    assert two_step["survival_rate"] >= 0.75
+    assert two_step["ledge_climb_rate"] >= 0.75
     niche = format_niche_key(
         compute_niche(cfg, res, track="quadruped_climb"), track="quadruped_climb"
     )

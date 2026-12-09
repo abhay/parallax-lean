@@ -264,7 +264,7 @@ class VerifiedGCTDepthEstimator:
                 y_rel = -sy_c * dx_w + cy_c * dy_w
                 ground_mask = (
                     (pts_w[:, 2] >= -0.02)
-                    & (pts_w[:, 2] <= min(0.24, trunk_z - 0.10))
+                    & (pts_w[:, 2] <= min(0.30, trunk_z - 0.10))
                     & (x_rel >= 0.18)
                     & (x_rel <= 1.38)
                     & (np.abs(y_rel) <= 0.44)
@@ -323,12 +323,12 @@ class VerifiedGCTDepthEstimator:
             h_mid = self._query_bank(
                 0.5 * (x_foot_w + x_td_w), 0.5 * (y_foot_w + y_td_w), take_max=True
             )
-            # Tighten lookahead once already standing on an elevated ledge so crawl exits promptly
-            fwd_off = 0.10 if h_u >= 0.075 else 0.14
+            # Look ahead cleanly across both single ledges and two-step staircases
+            fwd_off = 0.12 if h_u >= 0.075 else 0.14
             h_fwd = self._query_bank(
                 x_hip_w + fwd_off * cos_y,
                 y_hip_w + fwd_off * sin_y,
-                take_max=(h_u < 0.075),
+                take_max=True,
             )
 
             h_under_leg[leg] = h_u
@@ -346,6 +346,7 @@ def benchmark_camera_in_loop(
     *,
     n_episodes: int = 6,
     seed: int = 0,
+    adversarial: bool = False,
 ) -> list[dict[str, Any]]:
     """Run live MuJoCo nose depth camera-in-the-loop comparison under edge-blanking occlusion."""
     if champ_cfg is None:
@@ -391,12 +392,34 @@ def benchmark_camera_in_loop(
             compact_bank_cap=bank_cap,
         )
         try:
-            res = evaluate_quadruped_climb_mujoco(
-                cfg,
-                n_episodes=n_episodes,
-                seed=seed,
-                perception_fn=estimator,
-            )
+            if adversarial:
+                res = evaluate_quadruped_climb_mujoco(
+                    cfg,
+                    n_episodes=n_episodes,
+                    seed=42 if seed == 0 else seed,
+                    duration_s=7.4,
+                    mu_range=(0.40, 0.92),
+                    payload_range=(0.82, 1.18),
+                    drift_max=0.085,
+                    lat_push_max_n=55.0,
+                    sag_push_max_n=28.0,
+                    yaw_push_max_nm=9.0,
+                    slope_roll_max=0.070,
+                    asym_step_max=0.070,
+                    ledge_height_range=(0.210, 0.250),
+                    two_step_course=True,
+                    yaw_cmd_max_rad=0.45,
+                    raw_z_err_max=0.025,
+                    blackout_dur_s=0.32,
+                    perception_fn=estimator,
+                )
+            else:
+                res = evaluate_quadruped_climb_mujoco(
+                    cfg,
+                    n_episodes=n_episodes,
+                    seed=seed,
+                    perception_fn=estimator,
+                )
             rows.append(
                 {
                     "config": name,
@@ -416,10 +439,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--episodes", type=int, default=6)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--adversarial", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    rows = benchmark_camera_in_loop(n_episodes=args.episodes, seed=args.seed)
+    rows = benchmark_camera_in_loop(
+        n_episodes=args.episodes, seed=args.seed, adversarial=args.adversarial
+    )
     if args.json:
         print(json.dumps(rows, indent=2))
         return

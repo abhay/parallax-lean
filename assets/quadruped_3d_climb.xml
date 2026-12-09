@@ -20,25 +20,25 @@
     <geom name="floor" type="plane" pos="0 0 0" size="35 18 0.1" rgba="0.85 0.85 0.85 1"/>
 
     <!-- 8 pairs of asymmetric left/right 3D step blocks along +X (x = 0.65..3.45 m).
-         Each block has half-thickness 0.10 m so setting geom_pos.z = h - 0.10 sets
-         its exact top elevation to z = h up to 0.20 m while staying grounded.
+         Each block has half-thickness 0.14 m so setting geom_pos.z = h - 0.14 sets
+         its exact top elevation to z = h up to 0.28 m while staying grounded.
          Left tiles span y in [0, +1.8 m]; right tiles span y in [-1.8, 0 m]. -->
-    <geom name="tile_0_l" type="box" pos="0.65  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_0_r" type="box" pos="0.65 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
-    <geom name="tile_1_l" type="box" pos="1.05  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_1_r" type="box" pos="1.05 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
-    <geom name="tile_2_l" type="box" pos="1.45  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_2_r" type="box" pos="1.45 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
-    <geom name="tile_3_l" type="box" pos="1.85  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.82 0.44 0.32 1"/>
-    <geom name="tile_3_r" type="box" pos="1.85 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.78 0.40 0.28 1"/>
-    <geom name="tile_4_l" type="box" pos="2.25  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.82 0.44 0.32 1"/>
-    <geom name="tile_4_r" type="box" pos="2.25 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.78 0.40 0.28 1"/>
-    <geom name="tile_5_l" type="box" pos="2.65  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_5_r" type="box" pos="2.65 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
-    <geom name="tile_6_l" type="box" pos="3.05  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_6_r" type="box" pos="3.05 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
-    <geom name="tile_7_l" type="box" pos="3.45  0.90 -0.10" size="0.20 0.90 0.10" rgba="0.58 0.64 0.72 1"/>
-    <geom name="tile_7_r" type="box" pos="3.45 -0.90 -0.10" size="0.20 0.90 0.10" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_0_l" type="box" pos="0.65  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_0_r" type="box" pos="0.65 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_1_l" type="box" pos="1.05  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_1_r" type="box" pos="1.05 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_2_l" type="box" pos="1.45  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_2_r" type="box" pos="1.45 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_3_l" type="box" pos="1.85  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.82 0.44 0.32 1"/>
+    <geom name="tile_3_r" type="box" pos="1.85 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.78 0.40 0.28 1"/>
+    <geom name="tile_4_l" type="box" pos="2.25  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.82 0.44 0.32 1"/>
+    <geom name="tile_4_r" type="box" pos="2.25 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.78 0.40 0.28 1"/>
+    <geom name="tile_5_l" type="box" pos="2.65  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_5_r" type="box" pos="2.65 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_6_l" type="box" pos="3.05  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_6_r" type="box" pos="3.05 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="tile_7_l" type="box" pos="3.45  0.90 -0.14" size="0.20 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="tile_7_r" type="box" pos="3.45 -0.90 -0.14" size="0.20 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
 
     <!-- General open-science 12-DOF quadruped with forward-tilted egocentric depth camera -->
     <body name="trunk" pos="0 0 0.36">

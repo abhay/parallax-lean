@@ -7,10 +7,11 @@ open Coupled3D
 open GCTRobotics
 open Quadruped3D
 
--- Parallax co-design gym v2 compliant GRF + lift-first climb champion (Step 897):
--- 100.0% (16/16) std survival & 100.0% (16/16) climb (3.29 m, CoT 1.46, 138 slip/ep, rms 0.147)
--- 100.0% (20/20) adv survival & 95.0% (19/20) 13.5-16.5 cm ledge climb (2.75 m, CoT 1.85, 68 stubs)
--- 100.0% (6/6) live 64x80 MuJoCo depth cam climb under 42% occlusion (2.78 m, CoT 1.94, 16 stubs)
+-- Parallax co-design gym v3 two-step staircase champion (Step 974, agile:climber:grf_crawl):
+-- 100.0% (16/16) std survival & 100.0% (16/16) climb (3.25 m, CoT 1.20)
+-- 100.0% (20/20) adv two-step 21-25 cm climb & descent (3.49 m, CoT 1.40, score 208.2)
+-- 100.0% (6/6) live 64x80 occluded depth cam climb (3.02 m, CoT 1.42)
+-- 83.3% (5/6) live 64x80 occluded depth cam two-step 21-25 cm climb (3.02 m, CoT 1.65, pass=True)
 
 -- Verified-GCT streaming 3D perception parameters
 def k_window : ℕ := 8
@@ -18,14 +19,14 @@ def compact_bank_cap : ℕ := 112
 def s_floor : ℝ := 2.0
 def use_spatial_rope : ℝ := 1.0
 
--- Co-designed 12-DOF quadruped morphology (extended legs + wide support polygon)
-def m_trunk : ℝ := 6.7
-def m_leg : ℝ := 0.92
-def l_thigh : ℝ := 0.270
-def l_shin : ℝ := 0.265
+-- Co-designed heavy-trunk, light-leg, extended-reach 12-DOF quadruped morphology
+def m_trunk : ℝ := 10.2
+def m_leg : ℝ := 0.90
+def l_thigh : ℝ := 0.268
+def l_shin : ℝ := 0.263
 def half_length : ℝ := 0.275
 def half_width : ℝ := 0.180
-def z_stand : ℝ := 0.380
+def z_stand : ℝ := 0.385
 
 -- Low-work passive joint compliance & damping
 def k_abd_pas : ℝ := 1.5
@@ -33,7 +34,8 @@ def k_hip_pas : ℝ := 1.7
 def k_knee_pas : ℝ := 1.9
 def c_pas : ℝ := 0.09
 
--- Runtime GRF friction-cone allocator (`tau = -J^T F_proj`) with compliant stance PD & lift-first delay
+-- Runtime GRF friction-cone allocator (`tau = -J^T F_proj`) with compliant stance PD,
+-- lift-first climb delay, terrain-aligned climb pitch, edge avoidance, and GRF cap
 def use_grf_cone_proj : ℝ := 1.0
 def grf_mu_est : ℝ := 0.44
 def grf_kp_z : ℝ := 540.0
@@ -43,16 +45,19 @@ def grf_k_pitch : ℝ := 250.0
 def grf_kx : ℝ := 140.0
 def grf_ky : ℝ := 80.0
 def grf_k_yaw : ℝ := 85.0
-def stance_pd_scale : ℝ := 0.55
+def stance_pd_scale : ℝ := 0.48
 def grf_td_ramp : ℝ := 0.06
 def climb_lift_delay : ℝ := 0.18
+def k_climb_pitch : ℝ := 0.42
+def edge_avoid_margin : ℝ := 0.040
+def grf_fn_ratio : ℝ := 0.78
 
 -- Swing & compliant stance joint PD gains
-def kp_abd : ℝ := 62.0
+def kp_abd : ℝ := 60.0
 def kd_abd : ℝ := 3.6
-def kp_hip : ℝ := 78.0
+def kp_hip : ℝ := 76.0
 def kd_hip : ℝ := 4.0
-def kp_knee : ℝ := 84.0
+def kp_knee : ℝ := 82.0
 def kd_knee : ℝ := 4.2
 
 -- Active roll/pitch/yaw posture & omnidirectional yaw tracking
@@ -70,18 +75,18 @@ def adaptive_beta_yaw : ℝ := 4.2
 def blackout_damp : ℝ := 8.0
 
 -- Certified Trot <-> 3-Foot Static Crawl Supervisor
-def h_trot_max : ℝ := 0.095
-def crawl_freq : ℝ := 2.00
+def h_trot_max : ℝ := 0.092
+def crawl_freq : ℝ := 2.05
 def crawl_duty : ℝ := 0.76
 def crawl_com_shift : ℝ := 0.040
 
 -- Diagonal trot gait & certified 48 mm uneven-terrain clearance margin
-def v_target : ℝ := 1.15
+def v_target : ℝ := 1.18
 def trot_freq : ℝ := 2.30
-def duty_factor : ℝ := 0.55
+def duty_factor : ℝ := 0.56
 def stride_amp : ℝ := 0.142
-def swing_lift : ℝ := 0.086
-def k_step_lift : ℝ := 1.33
+def swing_lift : ℝ := 0.088
+def k_step_lift : ℝ := 1.35
 def step_clear_margin : ℝ := 0.048
 def k_cp_sag : ℝ := 0.12
 def k_cp_lat : ℝ := 0.23
@@ -191,9 +196,9 @@ theorem perception_latency_constant (s : GCAState) (c_tok : ℝ) (h_c : 0 ≤ c_
   ring_bank_bounded_perception_latency s k_window compact_bank_cap c_tok h_c
 
 theorem stance_grf_pd_unsaturated (tau_ff tau_pd : ℝ)
-    (hff : |tau_ff| ≤ 22.0) (hpd : |tau_pd| ≤ 25.0) :
+    (hff : |tau_ff| ≤ 22.0) (hpd : |tau_pd| ≤ 28.0) :
     |tau_ff + stance_pd_scale * tau_pd| ≤ 36.0 :=
-  compliant_grf_torque_unsaturated tau_ff tau_pd stance_pd_scale 22.0 25.0 36.0
+  compliant_grf_torque_unsaturated tau_ff tau_pd stance_pd_scale 22.0 28.0 36.0
     (by norm_num [stance_pd_scale]) hff hpd (by norm_num [stance_pd_scale])
 
 theorem lift_first_clearance_certified (z_foot h_lift h_step : ℝ)
@@ -202,5 +207,38 @@ theorem lift_first_clearance_certified (z_foot h_lift h_step : ℝ)
     0 < z_foot - h_step ∧ step_clear_margin ≤ z_foot - h_step :=
   lift_first_climb_clearance_safe z_foot h_lift h_step step_clear_margin
     (by norm_num [step_clear_margin]) h_reached h_above
+
+theorem terrain_pitch_climb_certified (sin_up phi_up z_foot_nom h_step : ℝ)
+    (h_sin : 0 ≤ sin_up)
+    (h_phi : |phi_up| ≤ 0.26)
+    (h_nom : h_step + step_clear_margin ≤ z_foot_nom) :
+    |phi_up| ≤ 0.26 ∧
+      0 < (z_foot_nom + half_length * sin_up) - h_step ∧
+      step_clear_margin ≤ (z_foot_nom + half_length * sin_up) - h_step :=
+  terrain_pitch_climb_clearance_safe
+    half_length sin_up phi_up 0.26 z_foot_nom h_step step_clear_margin
+    (by norm_num [half_length]) h_sin h_phi (by norm_num [step_clear_margin]) h_nom
+
+theorem foothold_edge_avoidance_certified (x_foot x_edge : ℝ)
+    (h_avoid : x_foot ≤ x_edge - edge_avoid_margin ∨ x_edge + edge_avoid_margin ≤ x_foot) :
+    0 < |x_foot - x_edge| ∧ edge_avoid_margin ≤ |x_foot - x_edge| :=
+  foothold_edge_avoidance_safe x_foot x_edge edge_avoid_margin
+    (by norm_num [edge_avoid_margin]) h_avoid
+
+theorem grf_torque_headroom_certified
+    (c1 s1 c12 s12 fx fn tau_pd : ℝ)
+    (hc1 : |c1| ≤ 1) (hs1 : |s1| ≤ 1) (hc12 : |c12| ≤ 1) (hs12 : |s12| ≤ 1)
+    (hfn_nn : 0 ≤ fn) (hfn_cap : fn ≤ grf_fn_ratio * 32.0)
+    (hcone : |fx| ≤ grf_mu_est * fn)
+    (hpd : stance_pd_scale * |tau_pd| ≤ 11.0) :
+    |((-l_thigh * c1 - l_shin * c12) * fx + (l_thigh * s1 + l_shin * s12) * fn) +
+        stance_pd_scale * tau_pd| ≤ 0.85 * 36.0 :=
+  grf_normal_cap_torque_headroom
+    l_thigh l_shin c1 s1 c12 s12 fx fn grf_mu_est grf_fn_ratio 32.0
+    tau_pd stance_pd_scale 11.0 0.85 36.0
+    (by norm_num [l_thigh]) (by norm_num [l_shin]) hc1 hs1 hc12 hs12
+    (by norm_num [grf_mu_est]) hfn_nn hfn_cap hcone
+    (by norm_num [stance_pd_scale]) hpd
+    (by norm_num [l_thigh, l_shin, grf_mu_est, grf_fn_ratio])
 
 end QuadrupedClimbCandidate

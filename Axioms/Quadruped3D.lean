@@ -383,6 +383,87 @@ theorem lift_first_climb_clearance_safe
     0 < z_foot - h_step ∧ h_margin ≤ z_foot - h_step := by
   constructor <;> linarith
 
+/-- Terrain-aligned nose-up climb pitch certificate: pitching the trunk nose-up by angle
+    `phi_up` (`0 ≤ sin_up`, `|phi_up| ≤ phi_max`) raises the front hip by `half_length * sin_up ≥ 0`,
+    monotonically preserving and increasing front-foot clearance over a tall step riser
+    while remaining inside the bounded pitch envelope. -/
+theorem terrain_pitch_climb_clearance_safe
+    (half_length sin_up phi_up phi_max z_foot_nom h_step h_margin : ℝ)
+    (h_hl : 0 < half_length)
+    (h_sin : 0 ≤ sin_up)
+    (h_phi : |phi_up| ≤ phi_max)
+    (h_mpos : 0 < h_margin)
+    (h_nom : h_step + h_margin ≤ z_foot_nom) :
+    |phi_up| ≤ phi_max ∧
+      0 < (z_foot_nom + half_length * sin_up) - h_step ∧
+      h_margin ≤ (z_foot_nom + half_length * sin_up) - h_step := by
+  have h_gain : 0 ≤ half_length * sin_up := mul_nonneg (le_of_lt h_hl) h_sin
+  refine ⟨h_phi, ?_, ?_⟩ <;> linarith
+
+/-- Edge-avoidance foothold placement certificate: shifting a swing foothold either behind
+    (`x_foot ≤ x_edge - edge_margin`) or past (`x_edge + edge_margin ≤ x_foot`) a detected
+    vertical riser at `x_edge` guarantees strictly positive horizontal separation
+    `edge_margin ≤ |x_foot - x_edge|`, avoiding riser-face toe strikes. -/
+theorem foothold_edge_avoidance_safe
+    (x_foot x_edge edge_margin : ℝ)
+    (h_mpos : 0 < edge_margin)
+    (h_avoid : x_foot ≤ x_edge - edge_margin ∨ x_edge + edge_margin ≤ x_foot) :
+    0 < |x_foot - x_edge| ∧ edge_margin ≤ |x_foot - x_edge| := by
+  have h_ge : edge_margin ≤ |x_foot - x_edge| := by
+    rcases h_avoid with h_pre | h_post
+    · have h_neg : x_foot - x_edge ≤ -edge_margin := by linarith
+      have h_abs : |x_foot - x_edge| = -(x_foot - x_edge) := abs_of_nonpos (by linarith)
+      linarith
+    · have h_pos : edge_margin ≤ x_foot - x_edge := by linarith
+      have h_abs : |x_foot - x_edge| = x_foot - x_edge := abs_of_nonneg (by linarith)
+      linarith
+  exact ⟨lt_of_lt_of_le h_mpos h_ge, h_ge⟩
+
+/-- End-to-end GRF normal-force cap and compliant stance PD actuator headroom certificate:
+    capping per-leg normal force at `fn ≤ r_fn * weight` with Coulomb cone projection
+    `|fx| ≤ mu * fn` and compliant PD term `|s_pd * tau_pd| ≤ tau_pd_cap` guarantees total
+    stance hip torque stays strictly within fraction `eta` of actuator limit `tau_limit`
+    (e.g., `eta = 0.85` for zero motor saturation). -/
+theorem grf_normal_cap_torque_headroom
+    (l1 l2 c1 s1 c12 s12 fx fn mu r_fn weight tau_pd s_pd tau_pd_cap eta tau_limit : ℝ)
+    (hl1 : 0 < l1) (hl2 : 0 < l2)
+    (hc1 : |c1| ≤ 1) (hs1 : |s1| ≤ 1) (hc12 : |c12| ≤ 1) (hs12 : |s12| ≤ 1)
+    (hmu : 0 ≤ mu) (hfn_nn : 0 ≤ fn) (hfn_cap : fn ≤ r_fn * weight)
+    (hcone : |fx| ≤ mu * fn)
+    (hs_pd : 0 ≤ s_pd) (hpd : s_pd * |tau_pd| ≤ tau_pd_cap)
+    (hbudget : (l1 + l2) * (1 + mu) * (r_fn * weight) + tau_pd_cap ≤ eta * tau_limit) :
+    |((-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn) + s_pd * tau_pd| ≤
+      eta * tau_limit := by
+  have hjac :=
+    (jacobian_transpose_torque_bound l1 l2 c1 s1 c12 s12 fx fn hl1 hl2 hc1 hs1 hc12 hs12).1
+  have hfx_fn : |fx| + |fn| ≤ (1 + mu) * (r_fn * weight) := by
+    have habs_fn : |fn| = fn := abs_of_nonneg hfn_nn
+    have h1 : |fx| + |fn| ≤ (1 + mu) * fn := by
+      rw [habs_fn]
+      linarith
+    have h2 : (1 + mu) * fn ≤ (1 + mu) * (r_fn * weight) :=
+      mul_le_mul_of_nonneg_left hfn_cap (by linarith)
+    exact le_trans h1 h2
+  have hff :
+      |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn| ≤
+        (l1 + l2) * (1 + mu) * (r_fn * weight) := by
+    have hmul :
+        (l1 + l2) * (|fx| + |fn|) ≤ (l1 + l2) * ((1 + mu) * (r_fn * weight)) :=
+      mul_le_mul_of_nonneg_left hfx_fn (by linarith)
+    calc
+      |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn|
+          ≤ (l1 + l2) * (|fx| + |fn|) := hjac
+      _ ≤ (l1 + l2) * ((1 + mu) * (r_fn * weight)) := hmul
+      _ = (l1 + l2) * (1 + mu) * (r_fn * weight) := by ring
+  calc
+    |((-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn) + s_pd * tau_pd|
+        ≤ |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn| + |s_pd * tau_pd| :=
+      abs_add_le _ _
+    _ = |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fn| + s_pd * |tau_pd| := by
+      rw [abs_mul, abs_of_nonneg hs_pd]
+    _ ≤ (l1 + l2) * (1 + mu) * (r_fn * weight) + tau_pd_cap := by linarith
+    _ ≤ eta * tau_limit := hbudget
+
 end Quadruped3D
 
 end
