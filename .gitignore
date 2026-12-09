@@ -20,6 +20,7 @@ archive.db-shm
 ledger.jsonl
 Candidate_*.lean
 .jax_cache/
+MUJOCO_LOG.TXT
 
 # Local workflow & session artifacts
 .env
@@ -29,8 +30,9 @@ Candidate_*.lean
 HANDOFF.md
 .DS_Store
 
-# LaTeX build artifacts & paper bundles
+# LaTeX build artifacts & paper bundles (track canonical living paper PDF)
 paper/*.pdf
+!paper/verified_gct_and_codesign.pdf
 paper/*.tar.gz
 paper/arxiv_paper*/
 paper/*.aux

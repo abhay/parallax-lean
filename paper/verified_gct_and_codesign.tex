@@ -1,0 +1,402 @@
+\documentclass[10.5pt]{article}
+
+\newcommand{\paperversion}{0.1.0}
+\newcommand{\paperdate}{December 8, 2026}
+
+\usepackage[left=0.82in,right=0.82in,top=0.70in,bottom=0.72in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{multicol}
+\usepackage{titlesec}
+\usepackage[table]{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+
+\setlength{\parskip}{0.28em}
+\setlength{\parindent}{0pt}
+\emergencystretch=1.5em
+\setlist{nosep, leftmargin=1.5em, itemsep=2pt, topsep=2pt}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{0.95em}{0.35em}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{0.75em}{0.25em}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\expandafter\def\expandafter\UrlBreaks\expandafter{\UrlBreaks\do\_}
+\newcommand{\code}[1]{{\small\nolinkurl{#1}}}
+\newcommand{\thmid}[1]{{\scriptsize\color{black!70}\nolinkurl{#1}}}
+
+\begin{document}
+
+\begin{center}
+  \rule{\linewidth}{1.2pt}\\[0.55em]
+  {\Large\bfseries Verified-GCT: Formally Auditing and Resolving Scaling Gaps in\\[0.22em]
+  Streaming 3D Transformers and Closed-Loop Robotics Co-Design}\\[0.48em]
+  \rule{\linewidth}{0.5pt}\\[0.75em]
+  {\large Abhay Kumar}\\[0.2em]
+  {\small \code{parallax-lean} \textbf{v\paperversion} $\cdot$ \paperdate}
+\end{center}
+
+\vspace{0.25em}
+\begin{quote}
+\small
+\textbf{Abstract.} Formal verification in machine learning and robotics is often treated as a post-hoc safety tax that trades away speed or energy efficiency. We present a machine-checked \textbf{Lean~4.36} formal audit, full differentiable \textbf{JAX} and \textbf{PyTorch} implementations, live \textbf{1.16B-parameter} NVIDIA~H100 evaluations, and a multi-track \textbf{MuJoCo~4.1} co-design gym showing the opposite: enforcing provable structural invariants directly unlocks faster streaming throughput, bounded memory, stable optimization, and lower mechanical Cost of Transport. Auditing the Geometric Context Transformer (GCT / \texttt{Robbyant/lingbot-map})~\cite{chen2026lingbotmap} line-by-line against its published codebase, we prove both negative refutations and constructive resolutions with zero \texttt{sorry}s and zero custom axioms for four scaling gaps: (1) $O(t)$ per-frame KV growth and $\Omega(T^2)$ cumulative cost; (2) unbounded $1/s$ near-wall translation gradient explosion; (3) bidirectional-versus-causal local-window distribution shift; and (4) temporal Video-RoPE out-of-distribution dephasing and horizon crash past $T=1024$.
+
+Translating these four proofs into a static-shape multi-layer JAX transformer (\code{gct_verified_jax.py}) yields \textbf{2,258\,FPS} under single-compile \code{jax.jit} (\textbf{18.2$\times$} faster than baseline in apples-to-apples eager execution, \textbf{13.6$\times$} smaller KV cache at $T=512$), eliminates \textbf{56.5\%} hidden / \textbf{164.7\%} pose shift at $L=8$, removes Step-6 near-wall training divergence (\texttt{grad} $=2.96\times 10^{17}$), and captures \textbf{93.9\%} of compact-bank revisit attention at $|t_2-t_1|=9{,}000$ (vs.\ \textbf{5.2\%} for temporal Video-RoPE). Applied zero-shot via our drop-in PyTorch patch (\code{lingbot_verified_patch.py}) to the live \textbf{1.16B} \code{lingbot-map.pt} checkpoint on NVIDIA~H100 streaming real \textbf{TUM-RGBD} sequences (\code{freiburg3_long_office_household} and unseen \code{freiburg2_pioneer_slam}), \code{verified_mode=True} cuts special KV tokens \textbf{66--82$\times$} ($1{,}968 \to 24\text{--}30$), speeds up 400-frame streaming \textbf{+45.8\% to +54.4\%}, and eliminates the end-to-end \texttt{RuntimeError} crash at $T=1024$ on both scenes ($0.1620\,\text{m}$ / $0.2081\,\text{m}$ zero-shot; $0.1297\,\text{m}$ after gentle 150-step rank-16 LoRA, whereas stronger short-window pose-only LoRA ablations degrade global ATE without dense geometry supervision). Finally, we prove Lean~4.36 theorems for \textbf{perception-aware adaptive gain scheduling} $k_p(\varepsilon)=k_{p,0}/(1+\beta\varepsilon)$, 2-link hybrid-impact dissipation, and 3-link bipedal Poincaré contraction, evolving a promoted MuJoCo~4.1 3-link biped elite (\code{Discovered.BipedUltraContractingAdaptive}) with \textbf{100\% survival}, \textbf{10.4$\times$ lower CoT} ($0.0435 \to 0.0042$), \textbf{2.8$\times$ lower peak torque} ($8.53\,\text{N}\cdot\text{m}$), and strict Poincaré contraction (\textbf{0.849}).
+
+\smallskip
+\textbf{Keywords:} Formal Verification $\cdot$ Lean~4 $\cdot$ Streaming 3D Transformers $\cdot$ Rotary Embeddings $\cdot$ Adaptive Robotics Co-Design
+\end{quote}
+
+\section{Introduction}
+Feed-forward 3D foundation models~\cite{wang2024dust3r,wang2025vggt} replace classical visual SLAM pipelines with transformer attention over cached image and trajectory tokens. The Geometric Context Transformer (GCT, released as \texttt{Robbyant/lingbot-map})~\cite{chen2026lingbotmap} introduces Geometric Context Attention (GCA), combining $n$ dense anchor frames, a local sliding window of $k$ dense frames ($M$ tokens each), and $c=6$ compact trajectory tokens appended per historical frame $t$, yielding active KV-cache size $(n+k)M + 6t$.
+
+Deploying GCT inside autonomous mobile robots exposes four coupled failure regimes: (1) $O(t)$ per-frame KV growth and $\Omega(T^2)$ cumulative attention compute requiring windowed resets and classical $\mathrm{Sim}(3)$ stitching on long sequences (GCT Appendix~A.1~\cite{chen2026lingbotmap}); (2) unbounded $1/s$ gradient amplification when initializing facing a close wall before entering an open space (GCT Sec.~3.2); (3) bidirectional-versus-causal train--inference attention shift inside the local window $k$ (GCT Fig.~2d vs.\ Sec.~3.4); and (4) temporal Video-RoPE~\cite{su2024roformer} dephasing and index truncation past $T_{\text{train}}$ (GCT Sec.~4.1 \& Appendix~B.5).
+
+Moreover, in closed-loop robotics, perception and body morphology are bidirectionally coupled~\cite{mcgeer1990passive,dean2020mrcbf,dawson2023survey}: physical sway and gait velocity induce camera parallax $b/Z$, while pose estimation drift feeds directly into active feedback torques where rigid proportional gains can saturate actuators or trigger ground slip. Building on Lean~4~\cite{demoura2021lean4,mathlib2020lean}, agentic physical formalization~\cite{marom2026formalgen,george2026torchlean}, MAP-Elites~\cite{mouret2015mapelites}, and JAX~\cite{bradbury2018jax}, this work unifies our formal audit, full neural implementations, live 1.16B GPU evaluations, and verified robotics co-design gym:
+\begin{enumerate}
+  \item \textbf{Machine-Checked Formal Audit \& Source Corroboration:} Zero-\texttt{sorry} Lean~4.36 theorems proving all four GCT gaps and constructive resolutions (\code{GCTAxioms.lean}, \code{Axioms/GCTAudit.lean}), mapped line-by-line to \texttt{Robbyant/lingbot-map}.
+  \item \textbf{Static-Shape Differentiable Verified-GCT in JAX:} A full multi-layer streaming transformer (\code{gct_verified_jax.py}) with single-compile \code{jax.jit} $O(1)$ ring-bank KV caching, multi-horizon scaling curves, and orthogonal 4-fix ablations (\code{benchmark_verified_gct.py}).
+  \item \textbf{Drop-In PyTorch Patch \& Live 1.16B H100 TUM-RGBD + LoRA Benchmarks:} \code{lingbot_verified_patch.py} validated live on NVIDIA~H100 against the published 1.16B \code{lingbot-map.pt} checkpoint across held-out, unseen, long-horizon ($>1024$), and multi-scene $\mathrm{SE}(3)$ LoRA regimes.
+  \item \textbf{Certified Perception-to-Control Theory \& Neuro-Symbolic Gym:} Lean~4.36 proofs for adaptive gain scheduling $k_p(\varepsilon)$, 2-link hybrid impacts, and 3-link bipedal Poincaré contraction, coupled to warm LSP/JAX/MuJoCo~4.1 MAP-Elites discovery and rollback-safe macro-axiom promotion.
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Streaming 3D Transformers \& Geometric Positional Encodings.}
+DUSt3R~\cite{wang2024dust3r}, VGGT~\cite{wang2025vggt}, and GCT~\cite{chen2026lingbotmap} advance feed-forward 3D reconstruction via multi-frame transformer attention. Because 1D rotary embeddings~\cite{su2024roformer} degrade under length extrapolation, RayRoPE~\cite{wu2026rayrope} and WorldRoPE~\cite{kim2026worldrope} introduce geometric multi-view encodings. We complement these architectures with machine-checked Lean~4 refutations, constructive $O(1)$ ring-bank and Spatial-Grid RoPE resolutions, and live 1.16B streaming benchmarks.
+
+\textbf{Lean~4 Formal Verification for ML and Physical Design.}
+Lean~4~\cite{demoura2021lean4} and Mathlib~\cite{mathlib2020lean} enable real-valued analysis alongside programmable metaprogramming. FormalGen~\cite{marom2026formalgen} introduced agentic Lean~4 formalization of physical laws validated by simulation, and TorchLean~\cite{george2026torchlean} formalizes neural networks and Control Lyapunov Certificates in Lean~4. We extend this paradigm to adversarial architectural auditing paired with authoritative Lean-to-simulator parameter extraction and MAP-Elites~\cite{mouret2015mapelites} Quality-Diversity search.
+
+\textbf{Perception-Aware Certified Control \& Morphology Co-Design.}
+Measurement-Robust Control Barrier Functions~\cite{dean2020mrcbf} bound tolerable perception uncertainty in safety-critical control, while neural certificate surveys~\cite{dawson2023survey} unify Lyapunov and barrier verification. Passive-dynamic robotics~\cite{mcgeer1990passive} shows mechanical compliance slashes Cost of Transport; our coupled and multi-link tracks prove that passive elastic tendons combined with adaptive gain scheduling simultaneously cap perception-drift torque amplification.
+
+\section{Formal Audit of GCT in Lean~4 and Code Corroboration}
+All audit and resolution theorems compile under Lean~4.36's \texttt{module} system with zero warnings and zero \texttt{sorry}s (\code{GCTAxioms.lean}, \code{Axioms/GCTAudit.lean}). Direct inspection of \texttt{Robbyant/lingbot-map} confirms each modeled mechanism in production code (Table~\ref{tab:corrob}).
+
+\begin{table}[h]
+\centering
+\caption{One-to-one mapping between Lean~4 audit/resolution theorems (\code{Axioms/GCTAudit.lean}) and published \texttt{Robbyant/lingbot-map} source paths.}
+\label{tab:corrob}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.20}
+\rowcolors{2}{black!3}{white}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{5.0cm}}
+\toprule
+\rowcolor{white}
+\textbf{Gap} & \textbf{Refutation (\code{GCTAudit})} & \textbf{Resolution (\code{GCTAudit})} & \textbf{\texttt{Robbyant/lingbot-map} Source} \\
+\midrule
+\textbf{Bug~1}\newline KV / FLOPs &
+  Linear $O(t)$ KV, $\Omega(T^2)$ cumulative cost\newline
+  \thmid{gca_unbounded_per_frame_tokens}\newline
+  \thmid{bug1_quadratic_cumulative_flops} &
+  Constant $O(1)$ ring-bank cap\newline
+  \thmid{fix1_constant_bounded_kv}\newline
+  \thmid{cappedKVTokens_t_independent} &
+  \thmid{AggregatorStream}: 6 tokens/frame (\thmid{kv_cache_cross_frame_special}); windowed KV resets \& $\mathrm{Sim}(3)$ stitching in \thmid{GCTStream} \\
+\textbf{Bug~2}\newline Scale Expl. &
+  Unbounded $1/s$ gradient blow-up\newline
+  \thmid{scale_gradient_amplification}\newline
+  \thmid{bug2_unbounded_translation_gradient_explosion} &
+  Floored anchor scale ($s_{\text{eff}}\ge s_{\text{floor}}$)\newline
+  \thmid{fix2_floored_scale_bounds_loss}\newline
+  \thmid{flooredScale_ge_one} &
+  \thmid{GCTStream}: Phase-1 scale frames (\thmid{num_frame_for_scale=8}) \& pairwise chunk scale alignment (\thmid{_pairwise_alignment}) \\
+\textbf{Bug~3}\newline Mask Shift &
+  Bidirectional train vs.\ causal stream\newline
+  \thmid{bug3_train_inference_leakage_gap} &
+  Exact shared causal mask parity\newline
+  \thmid{fix3_causal_mask_parity} &
+  \thmid{WanRotaryPosEmbed} causal vs.\ non-causal slicing; \thmid{GCTStream.forward} (\thmid{causal_inference=True}) \\
+\textbf{Bug~4}\newline RoPE OOB &
+  Monotonic temporal RoPE OOB\newline
+  \thmid{bug4_temporal_rope_loop_oob} &
+  Time-invariant Spatial-Grid RoPE\newline
+  \thmid{fix4_spatial_grid_rope_time_invariant} &
+  \thmid{AggregatorStream._process_causal_stream} passing monotonic \thmid{total_frames_processed} into \thmid{WanRotaryPosEmbed} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{theorem}[Bugs~1--4 Refutations \& Constructive Resolutions (\code{Axioms/GCTAudit.lean})]
+\leavevmode
+\begin{enumerate}
+  \item \textup{\textbf{KV / Compute:}} Whenever $s.\text{c\_compact}=6$, cumulative cost obeys $\mathrm{cumulativeAttentionCost}(s,T) \ge 3T^2$ for all $T\in\mathbb{N}$ with unbounded $\mathrm{activeKVTokens}(t)$ (\thmid{bug1_quadratic_cumulative_flops}); capping compact storage at $B_{\text{cap}}$ enforces $\mathrm{boundedRingBankKV}(s, B_{\text{cap}}) \le (n+k)M + B_{\text{cap}}$ uniformly for all $t$ (\thmid{fix1_constant_bounded_kv}).
+  \item \textup{\textbf{Near-Wall Scale:}} For every $\text{err}>0$ and threshold $M\in\mathbb{R}$, there exists an \code{AnchorScale} $a$ with $\text{err}/a.s_{\text{val}} > M$ (\thmid{bug2_unbounded_translation_gradient_explosion}); flooring $s_{\text{eff}}=\max(s_{\text{floor}}, a.s_{\text{val}})$ guarantees $\text{err}/s_{\text{eff}} \le \text{err}/s_{\text{floor}}$ (\thmid{fix2_floored_scale_bounds_loss}).
+  \item \textup{\textbf{Causal Mask Parity:}} For any window $k\ge 2$ and query $q$, $j=q+1$ is visible bidirectionally yet invisible causally (\thmid{bug3_train_inference_leakage_gap}); shared causal masking enforces exact visibility parity and $j\le q$ (\thmid{fix3_causal_mask_parity}).
+  \item \textup{\textbf{Spatial-Grid RoPE:}} Revisit frame $t_2 = t_1 + T_{\text{train}} + 1$ strictly exceeds trained temporal RoPE support (\thmid{bug4_temporal_rope_loop_oob}), whereas Spatial-Grid RoPE satisfies $\mathrm{spatialCellKey}(c_x,c_y,t_1) = \mathrm{spatialCellKey}(c_x,c_y,t_2)$ for all $t_1,t_2\in\mathbb{N}$ (\thmid{fix4_spatial_grid_rope_time_invariant}).
+\end{enumerate}
+\end{theorem}
+
+\textbf{Single-Layer Tensor Micro-Benchmarks (\code{benchmark_gct_attention.py}).}
+Directly on JAX Q/K/V, RoPE, and \code{jax.grad} primitives ($L=24, H=8, d_h=64, M=500, n=8, k=32$): Fix~1 cuts KV footprint \textbf{3.97$\times$} at $T=10{,}000$ ($3{,}750 \to 944\,\text{MB}$ FP16); Fix~2 eliminates \textbf{400$\times$} MSE gradient amplification at $s=0.05\,\text{m}$; Fix~3 drops bidirectional-vs-causal output shift from \textbf{139.41\%} (47.40\% leaked future mass, 0.9973\,nats KL) to \textbf{0.0000\%}; and Fix~4 preserves \textbf{0.9658} loop-closure attention weight at $|t_2-t_1|=9{,}000$ where temporal RoPE collapses \textbf{27$\times$} to \textbf{0.0355}. In 128-corner GCT Red-Team ablations (\code{falsify_gct.py}), the composed architecture cuts counterexamples from \textbf{128/128} to \textbf{0/128} (worst-case ATE \textbf{0.3215\,m}, 20{,}864 KV tokens).
+
+\section{Static-Shape Multi-Layer Verified-GCT in JAX}
+To validate our proofs in a complete multi-layer transformer, \code{gct_verified_jax.py} implements stacked RMSNorm, Q/K/V attention, RoPE, SwiGLU FFN, pose regression, and a static-shape $O(1)$ spatially deduplicated ring-bank KV cache (\code{VerifiedKVState}) with toggleable verification flags. Revisits to a quantized spatial cell $(c_x, c_y) = (\lfloor x/\Delta \rfloor, \lfloor y/\Delta \rfloor)$ refresh their slot in place via \code{jax.lax.dynamic_update_slice} while novel cells overwrite the circular pointer without altering array shapes, enabling single-compile \code{jax.jit} ($215\,\text{ms}$) in strictly constant time and memory (Figure~\ref{fig:scaling}).
+
+\begin{figure}[h]
+\centering
+\begin{minipage}[t]{0.485\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.3cm,
+  title={\footnotesize\bfseries (a) Active KV Cache Memory vs.\ Horizon $T$},
+  xlabel={\scriptsize Streaming Horizon $T$ (frames)},
+  ylabel={\scriptsize Active KV Cache (KB)},
+  xmin=0, xmax=540, ymin=0, ymax=14500,
+  xtick={32,128,256,512},
+  ytick={0,4000,8000,12000},
+  scaled y ticks=false,
+  yticklabels={0,4k,8k,12k},
+  grid=major, grid style={dashed, black!15},
+  legend pos=north west, legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.85},
+  tick label style={font=\scriptsize},
+  label style={font=\scriptsize}
+]
+\addplot[color=red!75!black, mark=square*, thick] coordinates {
+  (32, 1536) (64, 2304) (128, 3840) (256, 6912) (512, 13056)
+};
+\addlegendentry{Baseline GCT ($O(t)$)}
+\addplot[color=blue!65!black, mark=*, thick] coordinates {
+  (32, 960) (64, 960) (128, 960) (256, 960) (512, 960)
+};
+\addlegendentry{Verified-GCT ($O(1)$)}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}%
+\hfill%
+\begin{minipage}[t]{0.485\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.3cm,
+  title={\footnotesize\bfseries (b) Per-Frame Streaming Latency vs.\ Horizon $T$},
+  xlabel={\scriptsize Streaming Horizon $T$ (frames)},
+  ylabel={\scriptsize Latency (ms / frame)},
+  xmin=0, xmax=540, ymin=0, ymax=8.0,
+  xtick={32,128,256,512},
+  grid=major, grid style={dashed, black!15},
+  legend pos=north west, legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.85},
+  tick label style={font=\scriptsize},
+  label style={font=\scriptsize}
+]
+\addplot[color=red!75!black, mark=square*, thick] coordinates {
+  (32, 4.834) (64, 5.420) (128, 5.527) (256, 6.266) (512, 7.014)
+};
+\addlegendentry{Baseline GCT ($O(t)$)}
+\addplot[color=blue!65!black, mark=*, thick] coordinates {
+  (32, 0.387) (64, 0.375) (128, 0.384) (256, 0.391) (512, 0.422)
+};
+\addlegendentry{Verified-GCT (Static JIT)}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\caption{Measured multi-layer JAX streaming scaling ($L=4, H=4, d_h=32, M=16, n=4, k=8, B_{\text{cap}}=48$) across horizons $T=32\dots 512$. Verified-GCT holds constant 960\,KB KV memory and $\sim$0.39\,ms/frame latency while Baseline GCT grows to 13{,}056\,KB (13.6$\times$) and 7.01\,ms/frame (16.6$\times$).}
+\label{fig:scaling}
+\end{figure}
+
+In apples-to-apples eager execution ($T=128, L=4$), Verified-GCT runs at \textbf{143.7\,FPS} vs.\ \textbf{7.9\,FPS} for Baseline GCT (\textbf{18.2$\times$} pure algorithmic speedup); single-compile \code{jax.jit} reaches \textbf{2,258.3\,FPS} (\textbf{286.4$\times$}). Table~\ref{tab:ablation} confirms all four fixes are strictly orthogonal, and multi-layer depth tests ($L=1\dots 8$) show baseline causal mismatch compounding to \textbf{56.5\%} hidden shift and \textbf{164.7\%} pose shift (vs.\ \textbf{0.0000\%}), near-wall SGD ($s=0.05\,\text{m}$) diverging at Step~6 (\texttt{grad} $=2.96\times 10^{17}$) vs.\ clean 30/30 convergence (\texttt{max\_grad} $=4.35$), and 9{,}000-frame revisit attention share rising \textbf{18.0$\times$} ($5.21\% \to 93.94\%$).
+
+\begin{table}[h]
+\centering
+\caption{Orthogonal 4-fix leave-one-out ablation matrix on the multi-layer JAX transformer (\code{benchmark_verified_gct.py}). Dropping any single verified fix degrades its exact failure column.}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\rowcolors{2}{black!3}{white}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\rowcolor{white}
+\textbf{Configuration} & \textbf{KV @ $T=512$ (KB)} & \textbf{Near-Wall Train} & \textbf{4-Layer Causal Shift} & \textbf{9k-Frame Loop Share} \\
+\midrule
+\texttt{baseline\_gct} & 13,056.0 & Diverged (step 6) & 0.4260 & 0.0521 \\
+\texttt{no\_ring\_bank} (drop Fix~1) & 13,056.0 & Converged & 0.0000 & 0.9394 \\
+\texttt{no\_scale\_floor} (drop Fix~2) & 960.0 & Diverged (step 6) & 0.0000 & 0.9394 \\
+\texttt{no\_causal\_mask} (drop Fix~3) & 960.0 & Converged & 0.4260 & 0.9394 \\
+\texttt{no\_spatial\_rope} (drop Fix~4) & 960.0 & Converged & 0.0000 & 0.0521 \\
+\textbf{\texttt{verified\_gct\_full}} & \textbf{960.0} & \textbf{Converged (30/30)} & \textbf{0.0000} & \textbf{0.9394} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Live 1.16B NVIDIA H100 Evaluation on \texttt{Robbyant/lingbot-map}}
+We translated Fixes~1--4 into a drop-in PyTorch patch (\code{lingbot_verified_patch.py}) and evaluated it live on an NVIDIA~H100 GPU against the published \textbf{1.16B-parameter} \code{lingbot-map.pt} checkpoint~\cite{chen2026lingbotmap} streaming real \textbf{TUM-RGBD} RGB sequences ($518\times 378$, \code{bfloat16} SDPA, \code{keyframe_interval=1}).
+
+\textbf{Module-Level CUDA Audit (\code{scripts/audit_lingbot_gpu.py}).}
+Probing \code{SDPAAttention._apply_kv_cache_eviction} confirmed unbounded growth to 600 special KV tokens after 120 frames (vs.\ strict 144-token cap under \code{verified_mode=True}), while \code{WanRotaryPosEmbed.forward} with default \code{max_seq_len=1024} silently truncates all 10 temporal complex channels at $f_{\text{start}}=1024$ (width $32 \to 22$, crashing \code{apply_rotary_emb}) and decays special-token revisit cosine similarity from \textbf{0.9892} to \textbf{0.6174} at $|t_2-t_1|=9{,}000$ (vs.\ exact \textbf{0.9892} under \code{SpatialGridWanRotaryPosEmbed}).
+
+\textbf{End-to-End TUM-RGBD Held-Out, Unseen Cross-Scene \& LoRA Ablations.}
+Table~\ref{tab:tum_h100} reports live H100 streaming benchmarks on held-out \code{freiburg3_long_office_household} (\texttt{[0..399]} and \texttt{[0..1039]}) and completely unseen \code{freiburg2_pioneer_slam}. We also tested three rank-16 frozen-backbone LoRA regimes injecting \textbf{2,359,296 / 1,160,302,836} trainable parameters (\textbf{0.20\%}) into \code{global_blocks[*].attn.{qkv,proj}}:
+\begin{enumerate}
+  \item \emph{Gentle 150-step stride-1 LoRA} (\code{freiburg3[500:2299]}, $s_{\text{floor}}=1.0$, 108.4\,s, \code{max_grad_norm} $=0.0019$): cuts 1{,}040-frame \code{freiburg3} ATE by \textbf{-19.9\%} ($0.1620 \to 0.1297\,\text{m}$).
+  \item \emph{800-step stride-4 single-scene translation-only LoRA} (\code{freiburg3[500:2299]}, $s_{\text{floor}}=0.25$, 18.8\,min, loss $0.2133 \to 0.0102$): overfits at mismatched stride, degrading held-out/unseen ATE to $0.297\text{--}0.531\,\text{m}$.
+  \item \emph{300-step stride-1 multi-scene gauge-invariant $\mathrm{SE}(3)$ LoRA} (\code{freiburg3[500:]}, \code{freiburg1_room}, \code{freiburg1_desk}; 3{,}775 frames, $W=10$, joint relative translation + $\mathrm{SO}(3)$ rotation + pairwise RPE, 9.6\,min, total loss $0.0957 \to 0.0230$, rotation loss $0.0343 \to 0.0097$, \code{max_grad_norm} $=0.364$): converges smoothly on 10-frame chunks yet degrades 400--1{,}040-frame global ATE to $0.482\text{--}0.916\,\text{m}$.
+\end{enumerate}
+
+\begin{table}[h]
+\centering
+\caption{Live NVIDIA~H100 evaluation of the full \textbf{1.16B} \texttt{Robbyant/lingbot-map} checkpoint (\code{lingbot-map.pt}) on held-out \code{freiburg3_long_office_household} and unseen \code{freiburg2_pioneer_slam} at 400-frame and 1{,}040-frame ($>\text{\code{max_seq_len}}=1024$) horizons.}
+\label{tab:tum_h100}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\rowcolors{2}{black!3}{white}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llrrrr}
+\toprule
+\rowcolor{white}
+\textbf{Scene / Horizon} & \textbf{Configuration} & \textbf{Sim(3) ATE (m)} & \textbf{FPS} & \textbf{Peak VRAM} & \textbf{Spec.\ KV (L0)} \\
+\midrule
+\texttt{fr3} 400\,fr & Baseline (\texttt{GCTStream} unpatched) & \textbf{0.0177} & 8.07 & 16,063\,MB & 1,968 \\
+(held-out) & \textbf{Verified-Mode (zero-shot Fix~1+2)} & 0.0188 (+1.1\,mm) & \textbf{11.77 (+45.8\%)} & \textbf{15,765\,MB} & \textbf{24 (82$\times\downarrow$)} \\
+& Verified + Spatial-RoPE + LoRA (150\,steps) & 0.0341 & 11.37 (+40.9\%) & 15,782\,MB & \textbf{18 (109$\times\downarrow$)} \\
+\midrule
+\texttt{fr3} 1,040\,fr & Baseline (\texttt{GCTStream} unpatched) & \multicolumn{4}{c}{\textcolor{red!70!black}{\textbf{CRASH at frame 1,024} (\texttt{RuntimeError}: width 32 vs.\ 22)}} \\
+($>1024$) & Verified + Spatial-RoPE (zero-shot) & 0.1620 & \textbf{11.07} & \textbf{15,927\,MB} & 54 ($\le 144$) \\
+& \textbf{Verified + Spatial-RoPE + LoRA (150\,steps)} & \textbf{0.1297 (-19.9\%)} & 10.91 & 15,942\,MB & \textbf{36 ($\le 144$)} \\
+\midrule
+\texttt{fr2\_pioneer} & Baseline (\texttt{GCTStream} unpatched) & \textbf{0.0747} & 6.77 & 16,063\,MB & 1,968 \\
+400\,fr (unseen) & \textbf{Verified-Mode (zero-shot Fix~1+2)} & 0.0820 (+7.3\,mm) & \textbf{10.45 (+54.4\%)} & \textbf{15,765\,MB} & \textbf{30 (66$\times\downarrow$)} \\
+\texttt{fr2} 1,040\,fr & Baseline (\texttt{GCTStream} unpatched) & \multicolumn{4}{c}{\textcolor{red!70!black}{\textbf{CRASH at frame 1,024} (\texttt{RuntimeError}: width 32 vs.\ 22)}} \\
+(unseen $>1024$) & \textbf{Verified + Spatial-RoPE (zero-shot)} & \textbf{0.2081} & \textbf{10.16} & \textbf{15,923\,MB} & \textbf{30 ($\le 144$)} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\textbf{Fine-Tuning vs.\ Zero-Shot Takeaway.}
+Zero-shot \code{verified_mode=True} with \code{SpatialGridWanRotaryPosEmbed} deploys directly on unseen scenes (\textbf{+45.8\% to +54.4\%} FPS, \textbf{66--82$\times$} KV reduction, zero crash past $T=1024$). Our controlled multi-scene $\mathrm{SE}(3)$ ablation reveals that deeper short-window ($W=8\text{--}10$) pose-only LoRA over-specializes \code{global_blocks} attention to local chunks and requires full-window ($W\ge 64$) dense pointmap/depth supervision to preserve global scale over 400--1{,}040 frames.
+
+\section{Closed-Loop Perception-to-Control Theory \& MuJoCo~4.1 Co-Design}
+In \code{Axioms/CoDesign.lean}, \code{Axioms/Coupled.lean}, \code{Axioms/MultiLink.lean}, and \code{Axioms/Biped3Link.lean} (all compiling with zero warnings and zero \texttt{sorry}s), we formalize perception-coupled control and multi-link compliant morphologies:
+
+\begin{theorem}[Adaptive Gain Scheduling \& Uniform Drift-Torque Cap (\code{Axioms/Coupled.lean})]
+Under perceived angle $\hat{q} = q + e_{\text{pose}}$ with $|e_{\text{pose}}|\le\varepsilon$, fixed-gain PD feedback incurs linear drift perturbation $|\Delta\tau| \le k_p \varepsilon$ (\code{feedback_perturbation_bound}). Scheduling active stiffness via $k_p(\varepsilon) = k_{p,0}/(1 + \beta\varepsilon)$ ($k_{p,0}, \beta > 0$) is antitone in $\varepsilon$ (\code{adaptiveGain_antitone}) and obeys the uniform worst-case bound
+\[
+  k_p(\varepsilon)\cdot\varepsilon \;<\; \frac{k_{p,0}}{\beta} \qquad \forall\,\varepsilon \ge 0
+\]
+(\code{adaptive_drift_torque_uniform_bound}). Reserving fixed headroom $|\tau_{\text{nom}}| + k_{p,0}/\beta \le \tau_{\max}(1 - |\dot{q}|/\omega_{\max})$ guarantees actuator-envelope invariance for arbitrary bounded pose drift (\code{adaptive_headroom_preserves_envelope}), while nonzero sway velocity ensures positive parallax $b/Z > 0$ (\code{coupled_parallax_positive}).
+\end{theorem}
+
+\begin{theorem}[Multi-Link Inertia, Hybrid Impact \& 3-Link Poincaré Contraction]
+In \code{Axioms/MultiLink.lean} and \code{Axioms/Biped3Link.lean}, for any 2-DOF hip+knee leg (\code{TwoLinkLeg}) with $|c_2|\le 1$, exact sum-of-squares decomposition certifies $T(q_2,\dot{q})\ge 0$ (\code{kineticEnergy_nonneg}), nonnegative monoarticular/biarticular/cubic elastic energy, nonpositive damping power, and discrete foot-strike contraction $T(q_2, e\dot{q}) \le T(q_2,\dot{q})$ for $e\in[0,1]$ (\code{hybrid_impact_energy_nonincreasing}). For a 3-link planar biped (\code{ThreeLinkBiped}), stance bound $V_{\text{pre}}(k) \le \alpha V(k)$ and impact bound $V(k+1) \le \gamma V_{\text{pre}}(k)$ imply geometric limit-cycle contraction $V(k) \le (\alpha\gamma)^k V(0)$ for all $k\in\mathbb{N}$ (\code{hzd_biped_exponential_stability}).
+\end{theorem}
+
+\begin{table}[h]
+\centering
+\caption{Left: 2-link JAX hybrid-impact ablation (\code{falsify_multilink.py}, 256 rollouts) + promoted 0-slip elite (\code{Discovered.MultilinkUltraHighAdaptive}, 512 rollouts). Right: Real \textbf{MuJoCo 4.1} 3-link planar biped benchmark (\code{assets/biped_3link.xml}, \code{falsify_biped_mujoco.py}, 32 episodes across $\mu\in[0.45,0.90]$, $\pm 15\%$ payload, pitch drift $\varepsilon\in[0,0.35\,\text{rad}]$).}
+\label{tab:multilink_coupled}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{minipage}[t]{0.50\linewidth}
+\vspace{0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{2-Link Hybrid-Impact + Promoted Elite}} \\
+\midrule
+Controller / Body & CoT & Rec. & Max TR & Fric. \\
+\midrule
+\texttt{rigid\_pd\_fixed\_kp} & 0.4841 & 40.6\% & 0.9517 & 15,796 \\
+\texttt{biarticular\_fixed\_kp} & 0.1589 & 59.4\% & 0.4509 & 8,591 \\
+\texttt{biarticular\_adaptive\_kp} & 0.0231 & 100.0\% & 0.2634 & 192 \\
+\textbf{\texttt{MultilinkUltraHighAdp.}} & \textbf{0.0070} & \textbf{100.0\%} & \textbf{0.1257} & \textbf{0} \\
+\bottomrule
+\end{tabular}%
+}
+\end{minipage}%
+\hfill%
+\begin{minipage}[t]{0.48\linewidth}
+\vspace{0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+\multicolumn{5}{c}{\textbf{MuJoCo 4.1 3-Link Biped + Promoted Elite}} \\
+\midrule
+Controller / Body & Surv. & CoT & Peak $\tau$ & Poinc. \\
+\midrule
+\texttt{rigid\_pd\_fixed\_kp} & 68.8\% & 0.0435 & 23.21\,Nm & 10.00 \\
+\texttt{biarticular\_fixed\_kp} & 90.6\% & 0.0116 & 24.69\,Nm & 1.345 \\
+\texttt{biarticular\_adaptive\_kp} & 87.5\% & \textbf{0.0041} & 23.83\,Nm & 1.006 \\
+\textbf{\texttt{BipedUltraContracting}} & \textbf{100.0\%} & 0.0042 & \textbf{8.53\,Nm} & \textbf{0.849} \\
+\bottomrule
+\end{tabular}%
+}
+\end{minipage}
+\end{table}
+
+Table~\ref{tab:multilink_coupled} confirms our theorems across JAX and real MuJoCo~4.1 multi-body contact physics. A live 12-step Marin MAP-Elites \texttt{--track biped} sweep (10/12 verified, 0 errors) evolved \code{Discovered.BipedUltraContractingAdaptive}, achieving \textbf{100.0\% survival} (96.9\% across 64 harder adversarial episodes), \textbf{10.4$\times$ lower CoT} ($0.0435 \to 0.0042$), \textbf{2.8$\times$ lower peak active torque} ($8.53\,\text{N}\cdot\text{m}$), and strict Poincaré stride contraction (\textbf{0.849}).
+
+\section{Neuro-Symbolic Architecture, TCB \& Verification Scaling}
+
+\begin{figure}[h]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={rectangle, draw, rounded corners=2.5pt, align=center, font=\footnotesize, minimum height=1.15cm, inner sep=6pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  \node[box] (prop) {Tiered Proposer\\80\% Flash / 20\% Pro\\+ Diversity + Discovered};
+  \node[box, right=0.55cm of prop] (audit) {Gate~1: Audit\\SHA-256 Axioms\\+ \code{lean_extract}};
+  \node[box, right=0.55cm of audit] (jax) {Gate~2a: Warm JAX/MJ\\Pre-Screen (6--114\,ms)\\Red-Team / Biped};
+  \node[box, right=0.9cm of jax] (lean) {Gate~2b: Warm LSP\\\texttt{lean --server} (260\,ms)\\+ $\le 4\times$ Flash Repair};
+  \node[box, right=1.0cm of lean] (arch) {MAP-Elites (WAL)\\$\to$ \code{promote.py}\\$\to$ \code{Discovered.lean}};
+
+  \draw[arr] (prop) -- (audit);
+  \draw[arr] (audit) -- (jax);
+  \draw[arr] (jax) -- node[above, font=\scriptsize]{Pass} (lean);
+  \draw[arr] (lean) -- node[above, font=\scriptsize]{0 \texttt{sorry}} (arch);
+\end{tikzpicture}%
+}
+\caption{Hard-gated neuro-symbolic discovery pipeline combining warm JAX/MuJoCo pre-screening, warm \texttt{lean --server} LSP kernel verification, authoritative parameter reconciliation, and rollback-safe promotion.}
+\label{fig:arch}
+\end{figure}
+
+The soundness TCB consists strictly of (1) the Lean~4.36 kernel, (2) read-only axiom libraries verified via SHA-256 on every step, and (3) \code{lean_extract.py}, which overrides any conflicting simulator parameter with the Lean-declared constant. Static auditing strips nested block comments and rejects \texttt{sorry}, \texttt{admit}, custom \texttt{axiom}, \texttt{native\_decide}, \texttt{unsafe}, \texttt{implemented\_by}, and \texttt{extern}. Warm \texttt{lean --server} LSP workers cut Lean checks \textbf{15--30$\times$} ($4\text{--}8\,\text{s} \to 0.26\,\text{s}$), warm JAX worker pools cut falsification \textbf{30--500$\times$} ($3.5\,\text{s} \to 6\text{--}114\,\text{ms}$), and 12-worker async sweeps run \textbf{5.3--8.3$\times$} faster, producing promoted macro-axioms across all five tracks including \code{Discovered.HighCompactTight} (0/128 Red-Team counterexamples), \code{Discovered.CodesignUltraMediumCompliant} (2-state Lyapunov proof, 26\% lower CoT), and \code{Discovered.CoupledTightUltraCompact} (score \textbf{83.89}, 12{,}576 KV tokens, 0.13\,GFLOPs, 0 slip).
+
+\section{Discussion, Limitations \& Next Directions}
+Rather than imposing a safety tax, proving structural invariants in Lean~4 unlocks static-shape XLA/JIT compilation ($2{,}258\,\text{FPS}$ in JAX), constant-memory long-horizon survival past $T=1024$ on the live 1.16B PyTorch checkpoint (+46--54\% FPS, 66--82$\times$ fewer KV tokens), and 10.4$\times$ lower bipedal Cost of Transport in MuJoCo~4.1.
+
+\textbf{Limitations \& Next Directions.}
+(1) Lean~4 certifies algebraic perception-to-control invariants, actuator envelopes, and energy contraction, whereas full 3D nonlinear multi-body contact stability remains empirically validated in MuJoCo. (2) Our multi-scene $\mathrm{SE}(3)$ ablation confirms that deeper LoRA adaptation of 1.16B \code{SpatialGridWanRotaryPosEmbed} requires full-window ($W\ge 64$) dense pointmap/depth supervision rather than short-window pose-only loss. (3) Key next directions include full-window dense-geometry LoRA adaptation, quantized edge inference benchmarks, and extending these certified perception-to-control guarantees to higher-DOF legged platforms and real-time 2.5D terrain elevation mapping.
+
+\section*{Acknowledgments}
+We thank the \textbf{Marin} team (\url{https://marin.io}) for providing free serverless inference via \code{fabric.marin.io} (\code{kimi-k3.1-pro-abliterated} and \code{deepseek-v4.1-flash-1017}), which powered the multi-agent discovery sweeps and Lean~4 proof-repair loops in this work. Live 1.16B NVIDIA~H100 GPU evaluations and LoRA ablations were executed on \textbf{Modal} (\url{https://modal.com}, independent compute; not sponsored).
+
+\section*{References}
+\vspace{-0.6em}
+{\footnotesize
+\renewcommand{\section}[2]{}%
+\let\oldthebibliography\thebibliography
+\renewcommand{\thebibliography}[1]{%
+  \oldthebibliography{#1}%
+  \setlength{\itemsep}{1.5pt}%
+  \setlength{\parskip}{0pt}%
+}%
+\begin{multicols}{2}
+\raggedright
+\bibliographystyle{plain}
+\bibliography{references}
+\end{multicols}
+}
+
+\end{document}

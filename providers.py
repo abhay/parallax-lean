@@ -10,9 +10,6 @@ ModelTier = Literal["pro", "flash"]
 MARIN_BASE_URL = "https://fabric.marin.io/v1"
 MARIN_API_KEY_ENV = "MARIN_API_KEY"
 
-INFERENCE_BASE_URL = "https://api.inference.net/v1"
-INFERENCE_API_KEY_ENV = "INFERENCE_NET_API_KEY"
-
 KIMI_PRO = "kimi-k3.1-pro-abliterated"
 DEEPSEEK_FLASH = "deepseek-v4.1-flash-1017"
 
@@ -93,10 +90,5 @@ PROVIDERS: dict[str, ProviderSpec] = {
             ModelSpec(id=KIMI_PRO, tier="pro"),
             ModelSpec(id=DEEPSEEK_FLASH, tier="flash"),
         ),
-    ),
-    "inference": ProviderSpec(
-        base_url=INFERENCE_BASE_URL,
-        api_key_env=INFERENCE_API_KEY_ENV,
-        models=(ModelSpec(id=DEEPSEEK_FLASH, tier="flash"),),
     ),
 }
