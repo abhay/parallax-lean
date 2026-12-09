@@ -281,6 +281,226 @@ theorem shield_biped_blackout_isolation_dissipates
   have h12 : 0 ≤ c_ar * dqr_ar ^ 2 := mul_nonneg h_ar (sq_nonneg _)
   nlinarith
 
+/-- Fixed-PD joint torque produced from joint position target `q_des` without mutating `(kp, kd)`. -/
+def fixedPDTorque (kp kd q dq q_des : ℝ) : ℝ :=
+  kp * (q_des - q) - kd * dq
+
+/-- Closed-form joint position target projector enforcing `|fixedPDTorque| ≤ tau_limit`
+    at strictly fixed `(kp, kd)`. -/
+noncomputable def fixedPDQDesShield (kp kd q dq q_des tau_limit : ℝ) : ℝ :=
+  clip q_des (q + (kd * dq - tau_limit) / kp) (q + (kd * dq + tau_limit) / kp)
+
+/-- Closed-form joint position target projector enforcing BOTH torque headroom
+    `|fixedPDTorque| ≤ tau_limit` AND slew continuity `|tau - tau_prev| ≤ dtau_max`
+    at strictly fixed `(kp, kd)`. -/
+noncomputable def fixedPDQDesRateShield
+    (kp kd q dq q_des tau_prev dtau_max tau_limit : ℝ) : ℝ :=
+  let tau_lo := max (-tau_limit) (tau_prev - dtau_max)
+  let tau_hi := min tau_limit (tau_prev + dtau_max)
+  clip q_des (q + (kd * dq + tau_lo) / kp) (q + (kd * dq + tau_hi) / kp)
+
+/-- Theorem 8 (Fixed-PD Joint-Target Torque-Headroom Shield — Zero `kp` Mutation):
+    For any fixed `kp > 0`, `kd`, joint state `(q, dq)`, and arbitrary neural target
+    `q_des ∈ ℝ` (independent of daily-retrained ONNX weights), projecting `q_des` via
+    `fixedPDQDesShield` with `tau_limit = tau_max - tau_margin ≥ 0` guarantees:
+    1. Hard torque headroom `|tau| ≤ tau_max - tau_margin ≤ tau_max` at unchanged `(kp, kd)`;
+    2. Exact transparency `q_safe = q_des` whenever `q_des` is already within headroom;
+    3. Minimal L1 intervention over all headroom-safe targets `v`. -/
+theorem fixed_pd_qdes_torque_headroom
+    (kp kd q dq q_des tau_max tau_margin : ℝ)
+    (h_kp : 0 < kp)
+    (h_margin_nn : 0 ≤ tau_margin)
+    (h_limit_nn : 0 ≤ tau_max - tau_margin) :
+    let tau_limit := tau_max - tau_margin
+    let q_safe := fixedPDQDesShield kp kd q dq q_des tau_limit
+    (|fixedPDTorque kp kd q dq q_safe| ≤ tau_limit ∧
+      |fixedPDTorque kp kd q dq q_safe| ≤ tau_max) ∧
+    (|fixedPDTorque kp kd q dq q_des| ≤ tau_limit → q_safe = q_des) ∧
+    (∀ v : ℝ, |fixedPDTorque kp kd q dq v| ≤ tau_limit →
+      |q_safe - q_des| ≤ |v - q_des|) := by
+  dsimp only
+  set tau_limit := tau_max - tau_margin
+  set lo := q + (kd * dq - tau_limit) / kp
+  set hi := q + (kd * dq + tau_limit) / kp
+  set q_safe := fixedPDQDesShield kp kd q dq q_des tau_limit
+  have h_kp_ne : kp ≠ 0 := ne_of_gt h_kp
+  have h_lo_hi : lo ≤ hi := by
+    have hdiv : (kd * dq - tau_limit) / kp ≤ (kd * dq + tau_limit) / kp :=
+      div_le_div_of_nonneg_right (by linarith) (le_of_lt h_kp)
+    linarith
+  have h_cb : lo ≤ q_safe ∧ q_safe ≤ hi := clip_bounds q_des lo hi h_lo_hi
+  have h_tau_lo : -tau_limit ≤ fixedPDTorque kp kd q dq q_safe := by
+    unfold fixedPDTorque
+    have h1 : (kd * dq - tau_limit) / kp ≤ q_safe - q := by linarith [h_cb.1]
+    have h2 : kp * ((kd * dq - tau_limit) / kp) ≤ kp * (q_safe - q) :=
+      mul_le_mul_of_nonneg_left h1 (le_of_lt h_kp)
+    have h3 : kp * ((kd * dq - tau_limit) / kp) = kd * dq - tau_limit :=
+      mul_div_cancel₀ _ h_kp_ne
+    linarith
+  have h_tau_hi : fixedPDTorque kp kd q dq q_safe ≤ tau_limit := by
+    unfold fixedPDTorque
+    have h1 : q_safe - q ≤ (kd * dq + tau_limit) / kp := by linarith [h_cb.2]
+    have h2 : kp * (q_safe - q) ≤ kp * ((kd * dq + tau_limit) / kp) :=
+      mul_le_mul_of_nonneg_left h1 (le_of_lt h_kp)
+    have h3 : kp * ((kd * dq + tau_limit) / kp) = kd * dq + tau_limit :=
+      mul_div_cancel₀ _ h_kp_ne
+    linarith
+  have h_abs : |fixedPDTorque kp kd q dq q_safe| ≤ tau_limit :=
+    abs_le.mpr ⟨h_tau_lo, h_tau_hi⟩
+  refine ⟨⟨h_abs, by linarith⟩, ?_, ?_⟩
+  · intro h_ok
+    have hb := abs_le.mp h_ok
+    unfold fixedPDTorque at hb
+    have hq_lo : lo ≤ q_des := by
+      have h1 : (kd * dq - tau_limit) / kp ≤ q_des - q :=
+        (div_le_iff₀ h_kp).mpr (by linarith [hb.1])
+      linarith
+    have hq_hi : q_des ≤ hi := by
+      have h1 : q_des - q ≤ (kd * dq + tau_limit) / kp :=
+        (le_div_iff₀ h_kp).mpr (by linarith [hb.2])
+      linarith
+    exact clip_eq_self q_des lo hi hq_lo hq_hi
+  · intro v hv
+    have hb := abs_le.mp hv
+    unfold fixedPDTorque at hb
+    have hv_lo : lo ≤ v := by
+      have h1 : (kd * dq - tau_limit) / kp ≤ v - q :=
+        (div_le_iff₀ h_kp).mpr (by linarith [hb.1])
+      linarith
+    have hv_hi : v ≤ hi := by
+      have h1 : v - q ≤ (kd * dq + tau_limit) / kp :=
+        (le_div_iff₀ h_kp).mpr (by linarith [hb.2])
+      linarith
+    exact clip_minimal_intervention q_des lo hi v hv_lo hv_hi
+
+/-- Theorem 9 (Fixed-PD Joint-Target Torque-Headroom & Slew-Rate Shield):
+    Intersecting the torque-headroom and torque-slew target intervals guarantees BOTH
+    `|fixedPDTorque| ≤ tau_limit` AND `|fixedPDTorque - tau_prev| ≤ dtau_max` at
+    strictly fixed `(kp, kd)`, while passing already-safe neural commands through untouched. -/
+theorem fixed_pd_qdes_rate_slew_safe
+    (kp kd q dq q_des tau_prev dtau_max tau_limit : ℝ)
+    (h_kp : 0 < kp)
+    (h_dtau : 0 ≤ dtau_max)
+    (h_prev : |tau_prev| ≤ tau_limit) :
+    let q_safe := fixedPDQDesRateShield kp kd q dq q_des tau_prev dtau_max tau_limit
+    let tau_out := fixedPDTorque kp kd q dq q_safe
+    (|tau_out| ≤ tau_limit ∧ |tau_out - tau_prev| ≤ dtau_max) ∧
+    (|fixedPDTorque kp kd q dq q_des| ≤ tau_limit →
+      |fixedPDTorque kp kd q dq q_des - tau_prev| ≤ dtau_max →
+      q_safe = q_des) := by
+  dsimp only
+  set tau_lo := max (-tau_limit) (tau_prev - dtau_max)
+  set tau_hi := min tau_limit (tau_prev + dtau_max)
+  set lo := q + (kd * dq + tau_lo) / kp
+  set hi := q + (kd * dq + tau_hi) / kp
+  set q_safe := fixedPDQDesRateShield kp kd q dq q_des tau_prev dtau_max tau_limit
+  have h_kp_ne : kp ≠ 0 := ne_of_gt h_kp
+  have hpb := abs_le.mp h_prev
+  have h_tlo_thi : tau_lo ≤ tau_hi := by
+    have h1 : -tau_limit ≤ tau_limit := by linarith
+    have h2 : -tau_limit ≤ tau_prev + dtau_max := by linarith
+    have h3 : tau_prev - dtau_max ≤ tau_limit := by linarith
+    have h4 : tau_prev - dtau_max ≤ tau_prev + dtau_max := by linarith
+    exact max_le (le_min h1 h2) (le_min h3 h4)
+  have h_lo_hi : lo ≤ hi := by
+    have hdiv : (kd * dq + tau_lo) / kp ≤ (kd * dq + tau_hi) / kp :=
+      div_le_div_of_nonneg_right (by linarith) (le_of_lt h_kp)
+    linarith
+  have h_cb : lo ≤ q_safe ∧ q_safe ≤ hi := clip_bounds q_des lo hi h_lo_hi
+  have h_out_lo : tau_lo ≤ fixedPDTorque kp kd q dq q_safe := by
+    unfold fixedPDTorque
+    have h1 : (kd * dq + tau_lo) / kp ≤ q_safe - q := by linarith [h_cb.1]
+    have h2 : kp * ((kd * dq + tau_lo) / kp) ≤ kp * (q_safe - q) :=
+      mul_le_mul_of_nonneg_left h1 (le_of_lt h_kp)
+    have h3 : kp * ((kd * dq + tau_lo) / kp) = kd * dq + tau_lo :=
+      mul_div_cancel₀ _ h_kp_ne
+    linarith
+  have h_out_hi : fixedPDTorque kp kd q dq q_safe ≤ tau_hi := by
+    unfold fixedPDTorque
+    have h1 : q_safe - q ≤ (kd * dq + tau_hi) / kp := by linarith [h_cb.2]
+    have h2 : kp * (q_safe - q) ≤ kp * ((kd * dq + tau_hi) / kp) :=
+      mul_le_mul_of_nonneg_left h1 (le_of_lt h_kp)
+    have h3 : kp * ((kd * dq + tau_hi) / kp) = kd * dq + tau_hi :=
+      mul_div_cancel₀ _ h_kp_ne
+    linarith
+  have h_sat : |fixedPDTorque kp kd q dq q_safe| ≤ tau_limit :=
+    abs_le.mpr ⟨le_trans (le_max_left _ _) h_out_lo, le_trans h_out_hi (min_le_left _ _)⟩
+  have h_slew : |fixedPDTorque kp kd q dq q_safe - tau_prev| ≤ dtau_max := by
+    have h1 : tau_prev - dtau_max ≤ fixedPDTorque kp kd q dq q_safe :=
+      le_trans (le_max_right _ _) h_out_lo
+    have h2 : fixedPDTorque kp kd q dq q_safe ≤ tau_prev + dtau_max :=
+      le_trans h_out_hi (min_le_right _ _)
+    exact abs_le.mpr ⟨by linarith, by linarith⟩
+  refine ⟨⟨h_sat, h_slew⟩, ?_⟩
+  intro h_ok_sat h_ok_slew
+  have hs := abs_le.mp h_ok_sat
+  have hr := abs_le.mp h_ok_slew
+  unfold fixedPDTorque at hs hr
+  have h_ge_lo : tau_lo ≤ kp * (q_des - q) - kd * dq := max_le hs.1 (by linarith [hr.1])
+  have h_le_hi : kp * (q_des - q) - kd * dq ≤ tau_hi := le_min hs.2 (by linarith [hr.2])
+  have hq_lo : lo ≤ q_des := by
+    have h1 : (kd * dq + tau_lo) / kp ≤ q_des - q :=
+      (div_le_iff₀ h_kp).mpr (by linarith)
+    linarith
+  have hq_hi : q_des ≤ hi := by
+    have h1 : q_des - q ≤ (kd * dq + tau_hi) / kp :=
+      (le_div_iff₀ h_kp).mpr (by linarith)
+    linarith
+  exact clip_eq_self q_des lo hi hq_lo hq_hi
+
+/-- Monotone fallen-state latch: once triggered (e.g., inverted torso), remains latched
+    until an explicit operator reset. -/
+def updateFallLatch (latched fall_trigger : Bool) : Bool :=
+  latched || fall_trigger
+
+/-- Joint torque emitted under latched-fallen protection: zero neural torque plus
+    pure passive damping once latched. -/
+def latchedFallSafeTorque (latched : Bool) (c_d tau_nn dq : ℝ) : ℝ :=
+  if latched then gatedNeuralTorque 0 c_d tau_nn dq else tau_nn
+
+/-- Theorem 10 (Latched-Fallen State Persistence & Passive Dissipation):
+    1. Once `latched = true`, `updateFallLatch` stays `true` regardless of subsequent sensor ticks;
+    2. Triggering `fall_trigger = true` latches the fallen state immediately;
+    3. While latched, arbitrary neural commands `tau_nn` cannot inject mechanical power
+       (`latchedFallSafeTorque true c_d tau_nn dq * dq ≤ 0` for any `c_d ≥ 0`). -/
+theorem latched_fallen_passive_safe (c_d tau_nn dq : ℝ) (h_cd : 0 ≤ c_d) :
+    (∀ trig : Bool, updateFallLatch true trig = true) ∧
+    (∀ lat : Bool, updateFallLatch lat true = true) ∧
+    latchedFallSafeTorque true c_d tau_nn dq * dq ≤ 0 := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro trig
+    simp [updateFallLatch]
+  · intro lat
+    cases lat <;> simp [updateFallLatch]
+  · simp only [latchedFallSafeTorque, ↓reduceIte, gatedNeuralTorque, zero_mul, zero_sub]
+    have hsq : 0 ≤ c_d * dq ^ 2 := mul_nonneg h_cd (sq_nonneg dq)
+    nlinarith
+
+/-- Theorem 11 (Uncertainty-Gated High-Level Navigation Velocity Envelope):
+    Scaling the high-level velocity command box by map/perception confidence `conf ∈ [0, 1]`
+    enforces `|v_safe| ≤ v_max * conf ≤ v_max` and commands a full stop (`v_safe = 0`)
+    when confidence drops to zero, without modifying inner-loop PD gains. -/
+theorem nav_velocity_envelope_from_map_uncertainty
+    (v_cmd v_max conf : ℝ)
+    (h_vmax : 0 ≤ v_max)
+    (h_conf_lo : 0 ≤ conf)
+    (h_conf_hi : conf ≤ 1) :
+    let bound := v_max * conf
+    let v_safe := clip v_cmd (-bound) bound
+    |v_safe| ≤ bound ∧
+      |v_safe| ≤ v_max ∧
+      (conf = 0 → v_safe = 0) := by
+  dsimp only
+  set bound := v_max * conf
+  have h_b_nn : 0 ≤ bound := mul_nonneg h_vmax h_conf_lo
+  have h_b_le : bound ≤ v_max := by nlinarith
+  have h_abs : |clip v_cmd (-bound) bound| ≤ bound := clip_sym_abs v_cmd bound h_b_nn
+  refine ⟨h_abs, le_trans h_abs h_b_le, ?_⟩
+  intro h0
+  have hb0 : bound = 0 := by simp [bound, h0]
+  have h_abs0 : |clip v_cmd (-bound) bound| ≤ 0 := by simpa [hb0] using h_abs
+  exact abs_eq_zero.mp (le_antisymm h_abs0 (abs_nonneg _))
+
 end VerifiedShield
 
 end

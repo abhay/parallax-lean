@@ -47,18 +47,26 @@ Changelog = "https://github.com/abhay/parallax-lean/blob/main/CHANGELOG.md"
 [tool.setuptools]
 py-modules = [
     "archive",
+    "falsify_biped3d_climb_mujoco",
     "falsify_biped3d_mujoco",
     "falsify_coupled3d_mujoco",
     "falsify_quadruped3d_mujoco",
     "falsify_quadruped_climb_mujoco",
+    "falsify_quadruped_parkour_mujoco",
+    "falsify_verified_shield_mujoco",
     "gct_verified_jax",
+    "gym_polish",
     "jax_worker",
     "lean_extract",
     "lean_worker",
     "lingbot_verified_patch",
+    "multicam_inference_cache",
+    "onnx_shield_harness",
     "orchestrator",
     "promote",
     "quad_depth_perception",
+    "run_audit",
+    "streaming_world_mapper",
     "verify",
 ]
 

@@ -10,3 +10,6 @@ public import Axioms.Biped3D
 public import Axioms.Coupled3D
 public import Axioms.Quadruped3D
 public import Axioms.VerifiedShield
+public import Axioms.EdgeMapping
+public import Axioms.InferenceCache
+public import Axioms.TelemetryAudit
