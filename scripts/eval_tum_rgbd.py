@@ -45,6 +45,12 @@ TUM_SEQUENCES: dict[str, str] = {
     "freiburg2_pioneer_slam": (
         "https://cvg.cit.tum.de/rgbd/dataset/freiburg2/rgbd_dataset_freiburg2_pioneer_slam.tgz"
     ),
+    "freiburg1_room": (
+        "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_room.tgz"
+    ),
+    "freiburg1_desk": (
+        "https://cvg.cit.tum.de/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_desk.tgz"
+    ),
 }
 
 
@@ -106,6 +112,65 @@ def parse_tum_rgb_and_gt(
     if not matched_paths:
         raise RuntimeError(f"No matched RGB/groundtruth pairs found in {seq_dir}")
     return matched_paths, np.stack(matched_gt, axis=0)
+
+
+def _quat_xyzw_to_rot(q: np.ndarray) -> np.ndarray:
+    x, y, z, w = (float(q[0]), float(q[1]), float(q[2]), float(q[3]))
+    n = float(np.sqrt(x * x + y * y + z * z + w * w))
+    if n < 1e-12:
+        return np.eye(3, dtype=np.float64)
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def parse_tum_rgb_and_se3_gt(
+    seq_dir: Path,
+    *,
+    max_frames: int = 1500,
+    start_frame: int = 0,
+    stride: int = 1,
+    max_dt: float = 0.02,
+) -> tuple[list[Path], np.ndarray]:
+    """Associate TUM-RGBD `rgb.txt` frames with full `(N, 4, 4)` camera-to-world SE(3) poses."""
+    rgb_entries: list[tuple[float, Path]] = []
+    for line in (seq_dir / "rgb.txt").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        ts, rel = line.split()[:2]
+        rgb_entries.append((float(ts), seq_dir / rel))
+
+    gt_ts: list[float] = []
+    gt_c2w: list[np.ndarray] = []
+    for line in (seq_dir / "groundtruth.txt").read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        gt_ts.append(float(parts[0]))
+        mat = np.eye(4, dtype=np.float64)
+        mat[:3, :3] = _quat_xyzw_to_rot(np.array([float(parts[4 + k]) for k in range(4)]))
+        mat[:3, 3] = [float(parts[1]), float(parts[2]), float(parts[3])]
+        gt_c2w.append(mat)
+    gt_ts_arr = np.asarray(gt_ts, dtype=np.float64)
+
+    matched_paths: list[Path] = []
+    matched_c2w: list[np.ndarray] = []
+    for ts, path in rgb_entries[start_frame :: max(1, stride)]:
+        idx = int(np.argmin(np.abs(gt_ts_arr - ts)))
+        if abs(gt_ts_arr[idx] - ts) <= max_dt:
+            matched_paths.append(path)
+            matched_c2w.append(gt_c2w[idx])
+        if len(matched_paths) >= max_frames:
+            break
+    if not matched_paths:
+        raise RuntimeError(f"No matched RGB/SE(3) groundtruth pairs found in {seq_dir}")
+    return matched_paths, np.stack(matched_c2w, axis=0)
 
 
 def umeyama_ate_rmse(pred_xyz: np.ndarray, gt_xyz: np.ndarray) -> float:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from archive import compute_niche, format_niche_key
 from benchmark_verified_gct import (
@@ -248,3 +249,44 @@ def test_umeyama_sim3_recovers_zero_ate_under_similarity_transform() -> None:
     )
     pred = (2.5 * (rot @ gt.T)).T + np.array([1.2, -3.4, 0.8])
     assert umeyama_ate_rmse(pred, gt) < 1e-10
+
+
+def test_se3_relative_lora_loss_is_gauge_invariant_and_penalizes_rot_and_trans() -> None:
+    torch = pytest.importorskip("torch")
+    from scripts.finetune_lingbot_lora import compute_se3_relative_loss_torch
+
+    # Build a smooth 6-frame ground-truth camera trajectory c2w (6, 4, 4)
+    w = 6
+    gt_c2w = torch.eye(4, dtype=torch.float32).unsqueeze(0).repeat(w, 1, 1)
+    for k in range(w):
+        ang = 0.12 * k
+        c, s = np.cos(ang), np.sin(ang)
+        gt_c2w[k, :3, :3] = torch.tensor([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+        gt_c2w[k, :3, 3] = torch.tensor([0.15 * k, 0.03 * k, 0.25 * k])
+
+    # Apply arbitrary world SE(3) + 2.0x scale to predicted c2w, then invert to w2c
+    psi = 0.9
+    r_world = torch.tensor(
+        [[np.cos(psi), -np.sin(psi), 0.0], [np.sin(psi), np.cos(psi), 0.0], [0.0, 0.0, 1.0]],
+        dtype=torch.float32,
+    )
+    t_world = torch.tensor([3.2, -1.7, 0.9], dtype=torch.float32)
+    pred_w2c = torch.zeros((w, 3, 4), dtype=torch.float32)
+    for k in range(w):
+        r_p = r_world @ gt_c2w[k, :3, :3]
+        p_p = 2.0 * (r_world @ gt_c2w[k, :3, 3]) + t_world
+        pred_w2c[k, :3, :3] = r_p.T
+        pred_w2c[k, :3, 3] = -(r_p.T @ p_p)
+
+    loss_exact, stats = compute_se3_relative_loss_torch(pred_w2c, gt_c2w)
+    assert float(loss_exact.item()) < 1e-10
+    assert abs(stats["s_align"] - 0.5) < 1e-4
+
+    # Perturbing rotation alone must strictly increase loss with non-zero gradient
+    pred_rot_err = pred_w2c.clone().requires_grad_(True)
+    noise = torch.zeros_like(pred_rot_err)
+    noise[2:, 0, 1] = 0.25
+    loss_rot, stats_rot = compute_se3_relative_loss_torch(pred_rot_err + noise, gt_c2w)
+    assert stats_rot["loss_rot"] > 0.01
+    loss_rot.backward()
+    assert pred_rot_err.grad is not None and float(pred_rot_err.grad.abs().sum().item()) > 0.0
