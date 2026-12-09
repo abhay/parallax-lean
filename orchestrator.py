@@ -15,6 +15,12 @@ from typing import TYPE_CHECKING, Any
 from openai import APITimeoutError, AsyncOpenAI, BadRequestError
 
 from archive import MAPElitesArchive
+from gym_polish import (
+    apply_camera_screen_gate,
+    polish_verified_candidate,
+    run_camera_screen,
+    should_trigger_camera_screen,
+)
 from providers import DEFAULT_PROVIDER, PROVIDERS, ProviderSpec
 from verify import (
     audit_lean_source,
@@ -785,6 +791,10 @@ class OrchestratorConfig:
     jax_first: bool = True
     use_warm_workers: bool = True
     red_team: bool = False
+    polish: bool = False
+    polish_budget: int = 12
+    camera_screen: bool = False
+    camera_episodes: int = 4
 
 
 def get_track_spec(track: str) -> TrackSpec:
@@ -1117,6 +1127,7 @@ async def step_iteration(
     *,
     worker_id: int = 0,
     state_lock: asyncio.Lock | None = None,
+    camera_lock: asyncio.Lock | None = None,
     local_sem: asyncio.Semaphore | None = None,
     lean_pool: LeanVerifierPool | None = None,
     jax_pool: JaxWorkerPool | None = None,
@@ -1124,6 +1135,7 @@ async def step_iteration(
     workspace = cfg.workspace
     track_spec = get_track_spec(cfg.track)
     lock = state_lock or asyncio.Lock()
+    cam_lock = camera_lock or asyncio.Lock()
     ledger_path = workspace / "ledger.jsonl"
     winner_path = workspace / track_spec.candidate_rel
     scratch_rel = f"Candidate_{cfg.track}_{os.getpid()}_w{worker_id}.lean"
@@ -1348,6 +1360,83 @@ async def step_iteration(
                 async with lock:
                     append_ledger(ledger_path, entry)
             else:
+                polish_meta: dict[str, Any] | None = None
+                if cfg.polish and sim_res.get("passed", False):
+
+                    async def _polish_sim(cand_cfg: dict[str, Any]) -> dict[str, Any]:
+                        return await _run_jax_gate(
+                            cand_cfg,
+                            workspace,
+                            adversarial=cfg.adversarial,
+                            track=cfg.track,
+                            red_team=cfg.red_team,
+                            local_sem=local_sem,
+                            jax_pool=jax_pool,
+                        )
+
+                    async def _polish_lean(patched_src: str) -> tuple[bool, str]:
+                        scratch_path.write_text(patched_src, encoding="utf-8")
+                        return await _run_lean_gate(
+                            workspace,
+                            scratch_rel,
+                            axiom_hashes,
+                            local_sem=local_sem,
+                            lean_pool=lean_pool,
+                        )
+
+                    polish_res = await polish_verified_candidate(
+                        lean_code=final_lean,
+                        sim_config=reconciled_cfg,
+                        sim_result=sim_res,
+                        track=cfg.track,
+                        sim_fn=_polish_sim,
+                        lean_check_fn=_polish_lean,
+                        budget=cfg.polish_budget,
+                        seed=step_id,
+                    )
+                    polish_meta = {
+                        "improved": polish_res.improved,
+                        "evals": polish_res.evals,
+                        "delta_score": polish_res.delta_score,
+                        "lean_rechecks": polish_res.lean_rechecks,
+                        "patched_params": polish_res.patched_params,
+                    }
+                    if polish_res.improved:
+                        final_lean = polish_res.lean_code
+                        reconciled_cfg = polish_res.sim_config
+                        sim_res = polish_res.sim_result
+                        print(
+                            f"{worker_tag} POLISHED +{polish_res.delta_score:.2f} "
+                            f"({polish_res.evals} evals, {polish_res.lean_rechecks} Lean rechecks) "
+                            f"-> {polish_res.patched_params}",
+                            flush=True,
+                        )
+
+                cam_ok = True
+                cam_res: dict[str, Any] | None = None
+                if cfg.camera_screen and sim_res.get("passed", False):
+                    async with lock:
+                        run_cam, _ = should_trigger_camera_screen(
+                            archive,
+                            reconciled_cfg,
+                            sim_res,
+                            track=cfg.track,
+                        )
+                    if run_cam:
+                        print(
+                            f"{worker_tag} Live depth-cam screen ({cfg.camera_episodes} ep)...",
+                            flush=True,
+                        )
+                        async with cam_lock:
+                            cam_res = await asyncio.to_thread(
+                                run_camera_screen,
+                                reconciled_cfg,
+                                track=cfg.track,
+                                adversarial=cfg.adversarial,
+                                n_episodes=cfg.camera_episodes,
+                            )
+                        sim_res, cam_ok = apply_camera_screen_gate(sim_res, cam_res)
+
                 async with lock:
                     archived, niche_key = archive.upsert(
                         step_id=step_id,
@@ -1359,12 +1448,18 @@ async def step_iteration(
                     )
                     if sim_res.get("passed", False):
                         winner_path.write_text(final_lean, encoding="utf-8")
+                    if not cam_ok:
+                        status_str = "FALSIFIED_IN_CAMERA"
+                    elif sim_res["passed"]:
+                        status_str = "VERIFIED"
+                    else:
+                        status_str = "FALSIFIED_IN_SIM"
                     entry = {
                         "step": step_id,
                         "track": cfg.track,
                         "mode": mode,
                         "proposer_model": used_model,
-                        "status": "VERIFIED" if sim_res["passed"] else "FALSIFIED_IN_SIM",
+                        "status": status_str,
                         "hypothesis": hypothesis,
                         "sim_config": reconciled_cfg,
                         "param_mismatches": param_mismatches,
@@ -1372,6 +1467,10 @@ async def step_iteration(
                         "niche": niche_key,
                         "archived": archived,
                     }
+                    if polish_meta is not None:
+                        entry["polish"] = polish_meta
+                    if cam_res is not None:
+                        entry["camera_screen"] = cam_res
                     append_ledger(ledger_path, entry)
     finally:
         scratch_path.unlink(missing_ok=True)
@@ -1638,6 +1737,10 @@ def build_config(workspace: Path, args: argparse.Namespace) -> OrchestratorConfi
         jax_first=not args.no_jax_first,
         use_warm_workers=not args.no_warm_workers,
         red_team=args.red_team,
+        polish=args.polish,
+        polish_budget=args.polish_budget,
+        camera_screen=args.camera_screen,
+        camera_episodes=args.camera_episodes,
     )
 
 
@@ -1666,6 +1769,7 @@ async def run_loop(cfg: OrchestratorConfig) -> list[dict[str, Any]]:
         queue.put_nowait(start_step + offset)
 
     state_lock = asyncio.Lock()
+    camera_lock = asyncio.Lock()
     local_sem = asyncio.Semaphore(cfg.local_workers)
 
     with ExitStack() as stack:
@@ -1700,6 +1804,7 @@ async def run_loop(cfg: OrchestratorConfig) -> list[dict[str, Any]]:
                         axiom_hashes=axiom_hashes,
                         worker_id=worker_id,
                         state_lock=state_lock,
+                        camera_lock=camera_lock,
                         local_sem=local_sem,
                         lean_pool=lean_pool,
                         jax_pool=jax_pool,
@@ -1772,6 +1877,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--red-team",
         action="store_true",
         help="Enable Red-Team adversarial search in falsify_gct.py (gct track)",
+    )
+    parser.add_argument(
+        "--polish",
+        action="store_true",
+        help="Run Lean-reverified continuous parameter polish on verified candidates",
+    )
+    parser.add_argument(
+        "--polish-budget",
+        type=_positive_int,
+        default=12,
+        help="Max simulator evaluations per candidate during continuous polish (>= 1)",
+    )
+    parser.add_argument(
+        "--camera-screen",
+        action="store_true",
+        help="Run elite-triggered live depth-camera screening gate on vision tracks",
+    )
+    parser.add_argument(
+        "--camera-episodes",
+        type=_positive_int,
+        default=4,
+        help="Number of live occluded depth-cam episodes per elite screen (>= 1)",
     )
     parser.add_argument(
         "--no-jax-first",
