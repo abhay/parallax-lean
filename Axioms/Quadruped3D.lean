@@ -352,6 +352,37 @@ theorem depth_camera_occlusion_fallback_safe
   exact step_clearance_prevents_toe_stub
     h_clear h_step h_est fallback_err h_margin h_perc_ub h_cmd h_mpos
 
+/-- Compliant stance GRF + attenuated PD actuator non-saturation certificate:
+    when cone-projected GRF feedforward `|tau_ff| ≤ tau_ff_max` is blended with
+    compliant stance PD `s_pd * tau_pd` (`0 ≤ s_pd`, `|tau_pd| ≤ tau_pd_max`)
+    satisfying `tau_ff_max + s_pd * tau_pd_max ≤ tau_limit`, total joint torque
+    strictly avoids motor saturation (`|tau_ff + s_pd * tau_pd| ≤ tau_limit`). -/
+theorem compliant_grf_torque_unsaturated
+    (tau_ff tau_pd s_pd tau_ff_max tau_pd_max tau_limit : ℝ)
+    (hs : 0 ≤ s_pd)
+    (hff : |tau_ff| ≤ tau_ff_max)
+    (hpd : |tau_pd| ≤ tau_pd_max)
+    (hsum : tau_ff_max + s_pd * tau_pd_max ≤ tau_limit) :
+    |tau_ff + s_pd * tau_pd| ≤ tau_limit := by
+  calc
+    |tau_ff + s_pd * tau_pd| ≤ |tau_ff| + |s_pd * tau_pd| := abs_add_le _ _
+    _ = |tau_ff| + s_pd * |tau_pd| := by rw [abs_mul, abs_of_nonneg hs]
+    _ ≤ tau_ff_max + s_pd * tau_pd_max := by
+      have h1 : s_pd * |tau_pd| ≤ s_pd * tau_pd_max := mul_le_mul_of_nonneg_left hpd hs
+      linarith
+    _ ≤ tau_limit := hsum
+
+/-- Lift-first tall-ledge climb clearance certificate: delaying horizontal forward sweep
+    until vertical lift reaches at least `h_step + h_margin` guarantees strictly positive
+    vertical clearance over the ledge riser whenever the swing foot crosses the riser edge. -/
+theorem lift_first_climb_clearance_safe
+    (z_foot h_lift h_step h_margin : ℝ)
+    (h_mpos : 0 < h_margin)
+    (h_reached : h_step + h_margin ≤ h_lift)
+    (h_above : h_lift ≤ z_foot) :
+    0 < z_foot - h_step ∧ h_margin ≤ z_foot - h_step := by
+  constructor <;> linarith
+
 end Quadruped3D
 
 end

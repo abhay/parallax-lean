@@ -361,7 +361,7 @@ QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT = (
     "`grf_mu_est`, `grf_kp_z`, `grf_kd_z`, `grf_k_roll`, `grf_k_pitch`, `grf_kx`, `grf_ky`, "
     "`grf_k_yaw`), and (3) a certified Trot <-> 3-Foot Static Crawl gait-mode supervisor "
     "(`h_trot_max`, `crawl_freq`, `crawl_duty`, `crawl_com_shift`) traversing asymmetric "
-    "split left/right 3D step blocks, a tall mid-course climb ledge (10.5-15.0 cm), and "
+    "split left/right 3D step blocks, a tall mid-course climb ledge (10.5-16.5 cm), and "
     "commanded omnidirectional yaw turns under pushes, yaw kicks, camber, paired friction, "
     "and perception/IMU blackouts. "
     "Keep parameters strictly within physical bounds: `5.0 <= m_trunk <= 10.5`, "
@@ -370,13 +370,17 @@ QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT = (
     "`0.25 <= z_stand <= 0.84*(l_thigh+l_shin)`, "
     "`0.05 <= s_floor <= 2.0`, `2 <= k_window <= 64`, `16 <= compact_bank_cap <= 1024`, "
     "`use_spatial_rope in {0.0, 1.0}`, `use_grf_cone_proj in {0.0, 1.0}`, "
-    "`0.20 <= grf_mu_est <= 0.90`, `0.04 <= h_trot_max <= 0.50`, `0.80 <= crawl_freq <= 2.20`, "
+    "`0.20 <= grf_mu_est <= 0.90`, `0.05 <= stance_pd_scale <= 0.85`, "
+    "`0.0 <= grf_td_ramp <= 0.25`, `0.0 <= climb_lift_delay <= 0.35`, "
+    "`0.04 <= h_trot_max <= 0.50`, `0.80 <= crawl_freq <= 2.20`, "
     "`0.72 <= crawl_duty <= 0.86`, `0.0 <= crawl_com_shift <= 0.075`. "
     "WORKING PHYSICS REGIME: Enable Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`, "
     "`k_window in [6, 10]`, `compact_bank_cap in [80, 128]`), runtime GRF cone projection "
-    "(`use_grf_cone_proj = 1.0`, `grf_mu_est in [0.34, 0.48]`, `grf_kp_z in [360, 560]`, "
-    "`grf_kd_z in [28, 48]`, `grf_k_roll in [120, 220]`, `grf_k_pitch in [150, 260]`, "
-    "`grf_kx in [85, 145]`, `grf_ky in [40, 85]`, `grf_k_yaw in [45, 90]`), longer co-designed "
+    "(`use_grf_cone_proj = 1.0`, `grf_mu_est in [0.34, 0.48]`, `grf_kp_z in [360, 580]`, "
+    "`grf_kd_z in [28, 48]`, `grf_k_roll in [140, 240]`, `grf_k_pitch in [180, 280]`, "
+    "`grf_kx in [105, 165]`, `grf_ky in [50, 95]`, `grf_k_yaw in [55, 100]`, "
+    "`stance_pd_scale in [0.38, 0.65]`, `grf_td_ramp in [0.02, 0.12]`, "
+    "`climb_lift_delay in [0.12, 0.26]`), longer co-designed "
     "legs (`l_thigh in [0.235, 0.27]`, `l_shin in [0.23, 0.265]`, `z_stand in [0.34, 0.39]`, "
     "`half_length in [0.235, 0.275]`, `half_width in [0.15, 0.18]`, `m_leg in [0.85, 1.15]`), "
     "certified crawl supervisor (`h_trot_max in [0.068, 0.095]`, `crawl_freq in [1.70, 2.15]`, "
@@ -391,14 +395,15 @@ QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT = (
     "(`survival_rate >= 0.95`, `ledge_climb_rate >= 0.95`, `mean_forward_x_m >= 2.85`, "
     "`mean_cot < 1.45`, low slip, low stubs, and low peak torque ratio). "
     "Prove certificates using `Axioms.Quadruped3D`: `friction_cone_projection_safe`, "
-    "`jacobian_transpose_torque_bound`, `asymmetric_terrain_roll_balance`, "
+    "`jacobian_transpose_torque_bound`, `compliant_grf_torque_unsaturated`, "
+    "`lift_first_climb_clearance_safe`, `asymmetric_terrain_roll_balance`, "
     "`gait_mode_switch_safe`, `depth_camera_occlusion_fallback_safe`, "
     "`quad_3axis_adaptive_drift_cap`, `quad_blackout_four_leg_dissipates`, and "
     "`ring_bank_bounded_perception_latency`. "
     "Do NOT write a `module` header (use `import Axioms.Quadruped3D`). "
     "Output strict JSON with keys: 'hypothesis' (str), 'lean_code' (complete "
     "QuadrupedClimbCandidate.lean importing Axioms.Quadruped3D with zero sorry or custom axioms), "
-    "and 'sim_config' (dict with all 55 parameters matching the Lean defs)."
+    "and 'sim_config' (dict with all 58 parameters matching the Lean defs)."
 )
 
 PROVER_SYSTEM_PROMPT = (
@@ -710,9 +715,12 @@ DEFAULT_QUADRUPED_CLIMB_FIXED_CONFIG: dict[str, float] = {
     "grf_k_roll": 150.0,
     "grf_k_pitch": 185.0,
     "grf_kx": 105.0,
-    "grf_ky": 55.0,
-    "grf_k_yaw": 56.0,
-    "kp_abd": 56.0,
+    "grf_ky": 75.0,
+    "grf_k_yaw": 80.0,
+    "stance_pd_scale": 0.58,
+    "grf_td_ramp": 0.06,
+    "climb_lift_delay": 0.18,
+    "kp_abd": 60.0,
     "kd_abd": 3.4,
     "kp_hip": 70.0,
     "kd_hip": 3.8,

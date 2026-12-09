@@ -63,6 +63,9 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
     def grf_kx : ℝ := 105.0
     def grf_ky : ℝ := 55.0
     def grf_k_yaw : ℝ := 56.0
+    def stance_pd_scale : ℝ := 0.58
+    def grf_td_ramp : ℝ := 0.06
+    def climb_lift_delay : ℝ := 0.18
     def kp_abd : ℝ := 56.0
     def kd_abd : ℝ := 3.4
     def kp_hip : ℝ := 70.0
@@ -102,6 +105,8 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
             "grf_mu_est": 0.85,
             "l_thigh": 0.20,
             "h_trot_max": 0.40,
+            "stance_pd_scale": 0.80,
+            "climb_lift_delay": 0.0,
         },
         track="quadruped_climb",
     )
@@ -109,10 +114,14 @@ def test_quadruped_climb_extraction_niche_depth_backprojection_and_promotion() -
     assert cfg["grf_mu_est"] == 0.42
     assert cfg["l_thigh"] == 0.245
     assert cfg["h_trot_max"] == 0.078
+    assert cfg["stance_pd_scale"] == 0.58
+    assert cfg["climb_lift_delay"] == 0.18
     assert any("use_grf_cone_proj" in m for m in mismatches)
     assert any("grf_mu_est" in m for m in mismatches)
     assert any("l_thigh" in m for m in mismatches)
     assert any("h_trot_max" in m for m in mismatches)
+    assert any("stance_pd_scale" in m for m in mismatches)
+    assert any("climb_lift_delay" in m for m in mismatches)
 
     res = simulate_quadruped_climb_mujoco(cfg, n_episodes=10)
     assert res["passed"] is True

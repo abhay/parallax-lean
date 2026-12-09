@@ -323,7 +323,13 @@ class VerifiedGCTDepthEstimator:
             h_mid = self._query_bank(
                 0.5 * (x_foot_w + x_td_w), 0.5 * (y_foot_w + y_td_w), take_max=True
             )
-            h_fwd = self._query_bank(x_hip_w + 0.14 * cos_y, y_hip_w + 0.14 * sin_y, take_max=True)
+            # Tighten lookahead once already standing on an elevated ledge so crawl exits promptly
+            fwd_off = 0.10 if h_u >= 0.075 else 0.14
+            h_fwd = self._query_bank(
+                x_hip_w + fwd_off * cos_y,
+                y_hip_w + fwd_off * sin_y,
+                take_max=(h_u < 0.075),
+            )
 
             h_under_leg[leg] = h_u
             h_td_leg[leg] = h_td
