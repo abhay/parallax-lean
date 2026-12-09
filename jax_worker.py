@@ -86,6 +86,13 @@ def _worker_main() -> None:
                     result = falsify_coupled3d_mujoco.run_adversarial_suite(cfg)
                 else:
                     result = falsify_coupled3d_mujoco.simulate_coupled3d_mujoco(cfg)
+            elif track == "quadruped3d":
+                import falsify_quadruped3d_mujoco
+
+                if adversarial:
+                    result = falsify_quadruped3d_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_quadruped3d_mujoco.simulate_quadruped3d_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

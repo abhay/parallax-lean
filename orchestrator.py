@@ -285,6 +285,72 @@ COUPLED3D_PROPOSER_SYSTEM_PROMPT = (
     "'k_step_lift', 'step_clear_margin', 'k_cp_sag', 'k_cp_lat', 'k_retract')."
 )
 
+QUADRUPED3D_PROPOSER_SYSTEM_PROMPT = (
+    "You are a closed-loop 3D perception-locomotion co-design researcher. "
+    "Propose a Lean 4 verified joint design coupling Verified-GCT streaming 3D perception "
+    "(`k_window`, `compact_bank_cap`, `s_floor`, `use_spatial_rope`) with a general, "
+    "hardware-agnostic, free-floating 12-DOF quadruped (`4 legs x (hip_abd, hip_pitch, "
+    "knee_pitch)`) executing diagonal-trot locomotion over 12 randomized uneven 3D step "
+    "tiles along +X under strong lateral+sagittal torso pushes, yaw torque kicks, "
+    "cross-slope camber, near-wall anchor scale collapse (`eps_z`), paired friction, "
+    "and mid-trot perception/IMU blackouts. "
+    "Keep parameters strictly within physical bounds: `4.5 <= m_trunk <= 11.0`, "
+    "`0.7 <= m_leg <= 2.2`, `0.16 <= half_length <= 0.28`, `0.095 <= half_width <= 0.185`, "
+    "`0.25 <= z_stand <= 0.365`, `0.05 <= s_floor <= 2.0`, `2 <= k_window <= 64`, "
+    "`16 <= compact_bank_cap <= 1024`, `use_spatial_rope in {0.0, 1.0}`, "
+    "`3.0 <= tau_yaw_cap <= 24.0`, `0.0 <= step_clear_margin <= 0.065`, "
+    "`0.35 <= v_target <= 1.35`, `1.60 <= trot_freq <= 3.60`, `0.48 <= duty_factor <= 0.70`, "
+    "`0.04 <= stride_amp <= 0.15`, `0.015 <= swing_lift <= 0.12`. "
+    "WORKING PHYSICS REGIME FOR FAST, LOW-COT UNEVEN-TERRAIN TROTTING: "
+    "Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`, `k_window in [6, 10]`, "
+    "`compact_bank_cap in [64, 128]`) minimizes `eps_z` and perception latency. "
+    "A wide, stable 4-foot support base (`half_length in [0.22, 0.27]`, "
+    "`half_width in [0.14, 0.18]`, `m_trunk in [6.0, 7.6]`, `m_leg in [0.85, 1.25]`, "
+    "`z_stand in [0.30, 0.34]`) with brisk diagonal-trot gait (`v_target in [0.85, 1.25]`, "
+    "`trot_freq in [2.10, 2.70]`, `duty_factor in [0.50, 0.58]`, `stride_amp in [0.10, 0.14]`), "
+    "certified uneven-terrain clearance (`swing_lift in [0.055, 0.095]`, "
+    "`k_step_lift in [0.9, 1.6]`, `step_clear_margin in [0.025, 0.055]`), "
+    "well-damped joint PD (`kp_abd in [65, 110]`, `kd_abd in [3.2, 5.5]`, "
+    "`kp_hip in [80, 130]`, `kd_hip in [3.8, 6.5]`, `kp_knee in [85, 135]`, "
+    "`kd_knee in [3.8, 6.5]`, low passive compliance `k_*_pas in [0.5, 4.0]`, "
+    "`c_pas in [0.10, 0.50]`), active roll/pitch/yaw posture gains (`kp_roll_z in [0.20, 0.38]`, "
+    "`kp_pitch_z in [0.22, 0.42]`, `kp_yaw in [0.38, 0.72]`, `k_cp_lat in [0.14, 0.30]`, "
+    "`k_yaw_steer in [0.18, 0.36]`), and 3-axis adaptive drift + 4-leg blackout damping "
+    "(`adaptive_beta_* in [2.0, 6.0]`, `blackout_damp in [4.0, 10.0]`) achieves 100% survival, "
+    "3.0-4.2+ m forward progress, tight yaw (< 10 deg), minimal toe-stubs, and low CoT (< 1.35). "
+    "HARD PASSING GATES: `passed=True` requires ALL FIVE: `survival_rate >= 0.80`, "
+    "`mean_forward_x_m >= 2.00`, `median_peak_yaw_deg <= 25.0`, `mean_cot < 2.00`, and "
+    "`max_torque_ratio <= 1.0`. Watch `mean_cot` carefully: excessive `kp_hip/kp_knee > 150`, "
+    "heavy `c_pas > 1.2`, or too-low `swing_lift` (causing riser stubs) inflates CoT! "
+    "Target the top `fast:robust3d:verified` niche (`mean_forward_x_m >= 2.80`, `mean_cot < 1.35`, "
+    "`survival_rate >= 0.95`, `median_peak_yaw_deg <= 14.0`). "
+    "Declare concrete Lean parameter `def`s matching the simulator schema so the Lean proof "
+    "is the authoritative source of truth reconciled into MuJoCo simulation. "
+    "Prove closed-loop 3D quadruped guarantees using `Axioms.Quadruped3D` (and "
+    "`Axioms.Coupled3D` / `GCTAxioms`): positive-definite kinetic energy "
+    "(`quad_kinetic_energy_nonneg`), certified uneven-terrain step clearance "
+    "(`quad_step_clearance_certified`), 3-axis adaptive perception-drift torque cap "
+    "(`quad_3axis_adaptive_drift_cap`), 4-leg passive blackout dissipation "
+    "(`quad_blackout_four_leg_dissipates`), diagonal load-sharing friction cone safety "
+    "(`diagonal_load_sharing_cone_safe`), diagonal-trot yaw moment cancellation "
+    "(`diagonal_trot_yaw_moment_cancels`), constant-memory perception latency "
+    "(`ring_bank_bounded_perception_latency`), and forward stride progress lower bound "
+    "(`forward_stride_progress_lower_bound`). "
+    "Do NOT write a `module` header (use `import Axioms.Quadruped3D`). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete Quadruped3DCandidate.lean importing Axioms.Quadruped3D with zero "
+    "sorry or custom axioms), "
+    "and 'sim_config' (dict with keys: 'k_window', 'compact_bank_cap', 's_floor', "
+    "'use_spatial_rope', 'm_trunk', 'm_leg', 'half_length', 'half_width', 'z_stand', "
+    "'k_abd_pas', 'k_hip_pas', 'k_knee_pas', 'c_pas', 'kp_abd', 'kd_abd', 'kp_hip', 'kd_hip', "
+    "'kp_knee', 'kd_knee', 'kp_roll_z', 'kd_roll_z', 'kp_pitch_z', 'kd_pitch_z', 'kp_yaw', "
+    "'kd_yaw', 'tau_yaw_cap', 'adaptive_beta_roll', 'adaptive_beta_pitch', "
+    "'adaptive_beta_yaw', 'blackout_damp', 'v_target', 'trot_freq', 'duty_factor', "
+    "'stride_amp', 'swing_lift', 'k_step_lift', 'step_clear_margin', 'k_cp_sag', "
+    "'k_cp_lat', 'k_yaw_steer')."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -349,6 +415,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Coupled3D.lean",
         candidate_rel="Coupled3DCandidate.lean",
         system_prompt=COUPLED3D_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "quadruped3d": TrackSpec(
+        name="quadruped3d",
+        axiom_rel="Axioms/Quadruped3D.lean",
+        candidate_rel="Quadruped3DCandidate.lean",
+        system_prompt=QUADRUPED3D_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -514,6 +586,49 @@ DEFAULT_COUPLED3D_FIXED_CONFIG: dict[str, float] = {
     "k_cp_sag": 0.55,
     "k_cp_lat": 0.36,
     "k_retract": 0.0,
+}
+
+DEFAULT_QUADRUPED3D_FIXED_CONFIG: dict[str, float] = {
+    "k_window": 8.0,
+    "compact_bank_cap": 128.0,
+    "s_floor": 1.0,
+    "use_spatial_rope": 1.0,
+    "m_trunk": 7.2,
+    "m_leg": 1.2,
+    "half_length": 0.22,
+    "half_width": 0.14,
+    "z_stand": 0.325,
+    "k_abd_pas": 2.0,
+    "k_hip_pas": 2.0,
+    "k_knee_pas": 2.5,
+    "c_pas": 0.30,
+    "kp_abd": 85.0,
+    "kd_abd": 4.0,
+    "kp_hip": 100.0,
+    "kd_hip": 4.5,
+    "kp_knee": 105.0,
+    "kd_knee": 4.5,
+    "kp_roll_z": 0.24,
+    "kd_roll_z": 0.036,
+    "kp_pitch_z": 0.28,
+    "kd_pitch_z": 0.040,
+    "kp_yaw": 0.45,
+    "kd_yaw": 0.08,
+    "tau_yaw_cap": 12.0,
+    "adaptive_beta_roll": 2.4,
+    "adaptive_beta_pitch": 2.4,
+    "adaptive_beta_yaw": 2.2,
+    "blackout_damp": 4.5,
+    "v_target": 0.88,
+    "trot_freq": 2.25,
+    "duty_factor": 0.54,
+    "stride_amp": 0.110,
+    "swing_lift": 0.055,
+    "k_step_lift": 1.10,
+    "step_clear_margin": 0.028,
+    "k_cp_sag": 0.08,
+    "k_cp_lat": 0.18,
+    "k_yaw_steer": 0.24,
 }
 
 
@@ -728,6 +843,18 @@ def build_exploration_directive(
                 "low passive hip/knee springs) so `mean_cot < 1.65` (must be `< 2.20` to pass!) "
                 "alongside `100%` survival, `mean_forward_x_m >= 1.85 m`, "
                 "`median_peak_yaw_deg <= 18 deg`, and minimal toe-stubs."
+            )
+        elif track == "quadruped3d":
+            guidance = (
+                "Jointly co-evolve Verified-GCT streaming 3D perception (`s_floor = 2.0`, "
+                "`k_window`, `compact_bank_cap`, `use_spatial_rope = 1.0`) with general 12-DOF "
+                "quadruped diagonal-trot locomotion (`half_length`, `half_width`, `m_trunk`, "
+                "`m_leg`, `z_stand`, `v_target`, `trot_freq`, `duty_factor`, `stride_amp`, "
+                "`swing_lift`, `k_step_lift`, `step_clear_margin`, `kp_abd/hip/knee`, "
+                "`kp_roll_z`, `kp_pitch_z`, `kp_yaw`, `k_cp_sag`, `k_cp_lat`, `k_yaw_steer`, "
+                "`adaptive_beta_roll/pitch/yaw`, `blackout_damp`) for 100% survival over "
+                "randomized uneven 3D step tiles, `mean_forward_x_m >= 3.0 m`, "
+                "`median_peak_yaw_deg <= 12 deg`, minimal toe-stubs, and `mean_cot < 1.35`."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -1251,7 +1378,7 @@ def run_local_check(
             adversarial=adversarial,
             track="biped3d",
         )
-    else:
+    elif track == "coupled3d":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1269,6 +1396,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="coupled3d",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="quadruped3d",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_QUADRUPED3D_FIXED_CONFIG,
+            track="quadruped3d",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="quadruped3d",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1432,7 +1578,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--track",
         choices=sorted(TRACK_SPECS),
         default="gct",
-        help=("Discovery track: gct, codesign, coupled, multilink, biped, biped3d, or coupled3d"),
+        help=(
+            "Discovery track: gct, codesign, coupled, multilink, biped, biped3d, "
+            "coupled3d, or quadruped3d"
+        ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
     parser.add_argument(

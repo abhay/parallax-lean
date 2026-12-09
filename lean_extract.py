@@ -150,6 +150,49 @@ COUPLED3D_PARAM_SPECS: dict[str, str] = {
     "step_clear_margin": "float",
 }
 
+QUADRUPED3D_PARAM_SPECS: dict[str, str] = {
+    "k_window": "float",
+    "compact_bank_cap": "float",
+    "s_floor": "float",
+    "use_spatial_rope": "float",
+    "m_trunk": "float",
+    "m_leg": "float",
+    "half_length": "float",
+    "half_width": "float",
+    "z_stand": "float",
+    "k_abd_pas": "float",
+    "k_hip_pas": "float",
+    "k_knee_pas": "float",
+    "c_pas": "float",
+    "kp_abd": "float",
+    "kd_abd": "float",
+    "kp_hip": "float",
+    "kd_hip": "float",
+    "kp_knee": "float",
+    "kd_knee": "float",
+    "kp_roll_z": "float",
+    "kd_roll_z": "float",
+    "kp_pitch_z": "float",
+    "kd_pitch_z": "float",
+    "kp_yaw": "float",
+    "kd_yaw": "float",
+    "tau_yaw_cap": "float",
+    "adaptive_beta_roll": "float",
+    "adaptive_beta_pitch": "float",
+    "adaptive_beta_yaw": "float",
+    "blackout_damp": "float",
+    "v_target": "float",
+    "trot_freq": "float",
+    "duty_factor": "float",
+    "stride_amp": "float",
+    "swing_lift": "float",
+    "k_step_lift": "float",
+    "step_clear_margin": "float",
+    "k_cp_sag": "float",
+    "k_cp_lat": "float",
+    "k_yaw_steer": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -363,6 +406,11 @@ def extract_coupled3d_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, COUPLED3D_PARAM_SPECS)
 
 
+def extract_quadruped3d_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete closed-loop 3D perception + 12-DOF quadruped parameter `def` bindings."""
+    return _extract_params(lean_source, QUADRUPED3D_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -402,10 +450,12 @@ def reconcile_sim_config(
         lean_params = extract_biped3d_params(lean_source)
     elif normalized_track == "coupled3d":
         lean_params = extract_coupled3d_params(lean_source)
+    elif normalized_track == "quadruped3d":
+        lean_params = extract_quadruped3d_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-            "'multilink', 'biped', 'biped3d', or 'coupled3d'."
+            "'multilink', 'biped', 'biped3d', 'coupled3d', or 'quadruped3d'."
         )
 
     effective_config = dict(proposed_config)

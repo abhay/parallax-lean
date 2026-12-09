@@ -54,6 +54,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("robust3d", "stable"),
         ("verified", "unpatched"),
     ),
+    "quadruped3d": (
+        ("fast", "steady"),
+        ("robust3d", "stable"),
+        ("verified", "unpatched"),
+    ),
 }
 
 
@@ -234,9 +239,33 @@ def compute_niche(
         perception_tier = "verified" if (s_floor >= 0.8 and spatial_rope) else "unpatched"
         return stride_tier, stability_tier, perception_tier
 
+    if track == "quadruped3d":
+        fwd_x = float(sim_result.get("mean_forward_x_m", 0.0))
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if fwd_x >= 2.80 and cot < 1.35:
+            stride_tier = "fast"
+        elif fwd_x >= 2.00:
+            stride_tier = "steady"
+        else:
+            stride_tier = "slow"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        yaw_deg = float(sim_result.get("median_peak_yaw_deg", float("inf")))
+        if surv >= 0.95 and yaw_deg <= 14.0:
+            stability_tier = "robust3d"
+        elif surv >= 0.80:
+            stability_tier = "stable"
+        else:
+            stability_tier = "unstable"
+
+        s_floor = float(sim_config.get("s_floor", 0.0))
+        spatial_rope = float(sim_config.get("use_spatial_rope", 0.0)) >= 0.5
+        perception_tier = "verified" if (s_floor >= 0.8 and spatial_rope) else "unpatched"
+        return stride_tier, stability_tier, perception_tier
+
     raise ValueError(
         f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-        "'multilink', 'biped', 'biped3d', or 'coupled3d'."
+        "'multilink', 'biped', 'biped3d', 'coupled3d', or 'quadruped3d'."
     )
 
 

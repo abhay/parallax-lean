@@ -49,6 +49,7 @@ py-modules = [
     "archive",
     "falsify_biped3d_mujoco",
     "falsify_coupled3d_mujoco",
+    "falsify_quadruped3d_mujoco",
     "gct_verified_jax",
     "jax_worker",
     "lean_extract",
