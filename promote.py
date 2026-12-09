@@ -53,6 +53,7 @@ OUTER_CANDIDATE_NAMESPACES: frozenset[str] = frozenset(
         "Biped3DCandidate",
         "Coupled3DCandidate",
         "Quadruped3DCandidate",
+        "QuadrupedClimbCandidate",
     }
 )
 IMPORT_LINE_RE = re.compile(r"^\s*import\s+[\w.]+\s*$")
@@ -496,6 +497,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "biped3d",
             "coupled3d",
             "quadruped3d",
+            "quadruped_climb",
         ),
         default=None,
         help="Optional track filter for --report",

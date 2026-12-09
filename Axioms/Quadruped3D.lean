@@ -190,6 +190,168 @@ theorem quad_trot_poincare_contraction
   coupled3d_uneven_poincare_contraction
     V_sag V_lat V_yaw V_pre alpha gamma h_alpha h_gamma h_stance h_impact
 
+/-- Radial L1-inscribed Coulomb friction-cone projection factor for stance GRF allocation. -/
+noncomputable def coneScale (fx fy fn mu : ℝ) : ℝ :=
+  if |fx| + |fy| ≤ mu * fn then 1 else (mu * fn) / (|fx| + |fy|)
+
+/-- Runtime friction-cone GRF projection certificate: scaling tangential stance foot
+    forces `(fx, fy)` by `coneScale fx fy fn mu` guarantees both the L1 traction budget
+    and the exact 3D Euclidean Coulomb cone, while leaving already-feasible forces exact. -/
+theorem friction_cone_projection_safe (fx fy fn mu : ℝ)
+    (h_mu : 0 ≤ mu) (h_fn : 0 ≤ fn) :
+    let s := coneScale fx fy fn mu
+    |s * fx| + |s * fy| ≤ mu * fn ∧
+      (s * fx) ^ 2 + (s * fy) ^ 2 ≤ (mu * fn) ^ 2 ∧
+      (|fx| + |fy| ≤ mu * fn → s * fx = fx ∧ s * fy = fy) := by
+  intro s
+  have h_prod : 0 ≤ mu * fn := mul_nonneg h_mu h_fn
+  by_cases h_in : |fx| + |fy| ≤ mu * fn
+  · have hs : s = 1 := by simp [s, coneScale, h_in]
+    rw [hs, one_mul, one_mul]
+    exact ⟨h_in, coulomb_3d_friction_cone_safe fx fy fn mu h_mu h_fn h_in, fun _ => ⟨rfl, rfl⟩⟩
+  · have h_lt : mu * fn < |fx| + |fy| := lt_of_not_ge h_in
+    have h_pos : 0 < |fx| + |fy| := lt_of_le_of_lt h_prod h_lt
+    have hs : s = (mu * fn) / (|fx| + |fy|) := by simp [s, coneScale, h_in]
+    have hs_nonneg : 0 ≤ s := by
+      rw [hs]
+      exact div_nonneg h_prod (le_of_lt h_pos)
+    have h_l1 : |s * fx| + |s * fy| ≤ mu * fn := by
+      rw [abs_mul, abs_mul, abs_of_nonneg hs_nonneg, ← mul_add, hs]
+      rw [div_mul_cancel₀ _ (ne_of_gt h_pos)]
+    have h_euc := coulomb_3d_friction_cone_safe (s * fx) (s * fy) fn mu h_mu h_fn h_l1
+    exact ⟨h_l1, h_euc, fun h_abs => False.elim (h_in h_abs)⟩
+
+/-- Exact 2-link Jacobian-transpose stance torque bound: for leg links `l_thigh, l_shin > 0`
+    and bounded trigonometric entries `|c1|, |s1|, |c12|, |s12| ≤ 1`, hip and knee torques
+    `τ = Jᵀ F` are strictly bounded by link lengths times L1 foot force magnitude. -/
+theorem jacobian_transpose_torque_bound
+    (l1 l2 c1 s1 c12 s12 fx fz : ℝ)
+    (hl1 : 0 < l1) (hl2 : 0 < l2)
+    (hc1 : |c1| ≤ 1) (hs1 : |s1| ≤ 1) (hc12 : |c12| ≤ 1) (hs12 : |s12| ≤ 1) :
+    |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fz| ≤ (l1 + l2) * (|fx| + |fz|) ∧
+      |(-l2 * c12) * fx + (l2 * s12) * fz| ≤ l2 * (|fx| + |fz|) := by
+  have h_j11 : |-l1 * c1 - l2 * c12| ≤ l1 + l2 := by
+    calc
+      |-l1 * c1 - l2 * c12| ≤ |-l1 * c1| + |l2 * c12| := abs_sub _ _
+      _ = l1 * |c1| + l2 * |c12| := by
+        rw [abs_mul, abs_neg, abs_of_pos hl1, abs_mul, abs_of_pos hl2]
+      _ ≤ l1 * 1 + l2 * 1 := by
+        nlinarith [abs_nonneg c1, abs_nonneg c12]
+      _ = l1 + l2 := by ring
+  have h_j12 : |l1 * s1 + l2 * s12| ≤ l1 + l2 := by
+    calc
+      |l1 * s1 + l2 * s12| ≤ |l1 * s1| + |l2 * s12| := abs_add_le _ _
+      _ = l1 * |s1| + l2 * |s12| := by
+        rw [abs_mul, abs_of_pos hl1, abs_mul, abs_of_pos hl2]
+      _ ≤ l1 * 1 + l2 * 1 := by
+        nlinarith [abs_nonneg s1, abs_nonneg s12]
+      _ = l1 + l2 := by ring
+  have h_j21 : |-l2 * c12| ≤ l2 := by
+    rw [abs_mul, abs_neg, abs_of_pos hl2]
+    nlinarith [abs_nonneg c12]
+  have h_j22 : |l2 * s12| ≤ l2 := by
+    rw [abs_mul, abs_of_pos hl2]
+    nlinarith [abs_nonneg s12]
+  constructor
+  · calc
+      |(-l1 * c1 - l2 * c12) * fx + (l1 * s1 + l2 * s12) * fz|
+          ≤ |(-l1 * c1 - l2 * c12) * fx| + |(l1 * s1 + l2 * s12) * fz| := abs_add_le _ _
+      _ = |-l1 * c1 - l2 * c12| * |fx| + |l1 * s1 + l2 * s12| * |fz| := by
+        rw [abs_mul, abs_mul]
+      _ ≤ (l1 + l2) * |fx| + (l1 + l2) * |fz| := by
+        have hfx : 0 ≤ |fx| := abs_nonneg fx
+        have hfz : 0 ≤ |fz| := abs_nonneg fz
+        nlinarith
+      _ = (l1 + l2) * (|fx| + |fz|) := by ring
+  · calc
+      |(-l2 * c12) * fx + (l2 * s12) * fz|
+          ≤ |(-l2 * c12) * fx| + |(l2 * s12) * fz| := abs_add_le _ _
+      _ = |-l2 * c12| * |fx| + |l2 * s12| * |fz| := by
+        rw [abs_mul (-l2 * c12), abs_mul (l2 * s12)]
+      _ ≤ l2 * |fx| + l2 * |fz| := by
+        have hfx : 0 ≤ |fx| := abs_nonneg fx
+        have hfz : 0 ≤ |fz| := abs_nonneg fz
+        nlinarith
+      _ = l2 * (|fx| + |fz|) := by ring
+
+/-- Asymmetric left/right terrain roll-balance certificate: matching each stance leg's
+    vertical extension to its local terrain elevation `(h_L, h_R)` keeps left and right
+    world hip heights level (`(h_L + z_L) - (h_R + z_R) = 0`). -/
+theorem asymmetric_terrain_roll_balance (h_L h_R z_nom h_ref : ℝ) :
+    let z_L := z_nom - h_L + h_ref
+    let z_R := z_nom - h_R + h_ref
+    (h_L + z_L) - (h_R + z_R) = 0 := by
+  dsimp only
+  ring
+
+/-- 3-foot static crawl support-triangle containment certificate: any CoM positioned as a
+    convex combination `(w1, w2, w3)` of the three stance feet satisfies every linear
+    half-space edge constraint `a * x + b * y ≤ c` obeyed by the stance triangle. -/
+theorem support_triangle_contains_com
+    (x1 y1 x2 y2 x3 y3 w1 w2 w3 a b c : ℝ)
+    (hw1 : 0 ≤ w1) (hw2 : 0 ≤ w2) (hw3 : 0 ≤ w3)
+    (hsum : w1 + w2 + w3 = 1)
+    (h1 : a * x1 + b * y1 ≤ c)
+    (h2 : a * x2 + b * y2 ≤ c)
+    (h3 : a * x3 + b * y3 ≤ c) :
+    a * (w1 * x1 + w2 * x2 + w3 * x3) + b * (w1 * y1 + w2 * y2 + w3 * y3) ≤ c := by
+  have hc1 : w1 * (a * x1 + b * y1) ≤ w1 * c := mul_le_mul_of_nonneg_left h1 hw1
+  have hc2 : w2 * (a * x2 + b * y2) ≤ w2 * c := mul_le_mul_of_nonneg_left h2 hw2
+  have hc3 : w3 * (a * x3 + b * y3) ≤ w3 * c := mul_le_mul_of_nonneg_left h3 hw3
+  have hlin :
+      a * (w1 * x1 + w2 * x2 + w3 * x3) + b * (w1 * y1 + w2 * y2 + w3 * y3) =
+        w1 * (a * x1 + b * y1) + w2 * (a * x2 + b * y2) + w3 * (a * x3 + b * y3) := by
+    ring
+  rw [hlin]
+  calc
+    w1 * (a * x1 + b * y1) + w2 * (a * x2 + b * y2) + w3 * (a * x3 + b * y3)
+        ≤ w1 * c + w2 * c + w3 * c := by linarith
+    _ = (w1 + w2 + w3) * c := by ring
+    _ = c := by rw [hsum, one_mul]
+
+/-- Certified Trot-to-Crawl gait-mode supervisor: whenever physical ledge height `h_step`
+    exceeds the safe trotting limit `h_trot_max` and Verified-GCT elevation error is bounded
+    by `flooredElevationError raw_z_err s_floor a`, the conservative supervisor trigger
+    `h_trot_max < h_est + raw_z_err / s_floor` is guaranteed to fire with zero false negatives. -/
+theorem gait_mode_switch_safe
+    (raw_z_err s_floor h_step h_est h_trot_max : ℝ) (a : AnchorScale)
+    (h_err : 0 ≤ raw_z_err) (h_floor : 0 < s_floor)
+    (h_perc : |h_est - h_step| ≤ flooredElevationError raw_z_err s_floor a)
+    (h_tall : h_trot_max < h_step) :
+    h_trot_max < h_est + raw_z_err / s_floor := by
+  have h_ez := floored_scale_elevation_error_bound raw_z_err s_floor a h_err h_floor
+  have h_ub : |h_est - h_step| ≤ raw_z_err / s_floor := le_trans h_perc h_ez
+  have h_abs := abs_le.mp h_ub
+  linarith
+
+/-- Effective depth-camera elevation error under valid pixel coverage `cov` vs. severe
+    edge-blanking / occlusion fallback (`cov < cov_min`). -/
+noncomputable def effectiveDepthError
+    (raw_z_err s_floor cov cov_min fallback_err : ℝ) (a : AnchorScale) : ℝ :=
+  if cov_min ≤ cov then flooredElevationError raw_z_err s_floor a else fallback_err
+
+/-- Egocentric depth camera occlusion & scale-collapse fallback certificate:
+    under both clean camera coverage (`cov ≥ cov_min`) and severe leg/edge occlusion
+    (`cov < cov_min`), commanding clearance above `h_est + fallback_err + h_margin`
+    strictly guarantees positive step clearance with zero toe-stub. -/
+theorem depth_camera_occlusion_fallback_safe
+    (raw_z_err s_floor cov cov_min fallback_err h_clear h_step h_est h_margin : ℝ)
+    (a : AnchorScale)
+    (h_err : 0 ≤ raw_z_err) (h_floor : 0 < s_floor)
+    (h_fb : raw_z_err / s_floor ≤ fallback_err)
+    (h_perc : |h_est - h_step| ≤ effectiveDepthError raw_z_err s_floor cov cov_min fallback_err a)
+    (h_cmd : h_est + fallback_err + h_margin ≤ h_clear)
+    (h_mpos : 0 < h_margin) :
+    0 < h_clear - h_step ∧ h_margin ≤ h_clear - h_step := by
+  have h_eff_le : effectiveDepthError raw_z_err s_floor cov cov_min fallback_err a ≤ fallback_err := by
+    unfold effectiveDepthError
+    split_ifs
+    · exact le_trans (floored_scale_elevation_error_bound raw_z_err s_floor a h_err h_floor) h_fb
+    · exact le_refl fallback_err
+  have h_perc_ub : |h_est - h_step| ≤ fallback_err := le_trans h_perc h_eff_le
+  exact step_clearance_prevents_toe_stub
+    h_clear h_step h_est fallback_err h_margin h_perc_ub h_cmd h_mpos
+
 end Quadruped3D
 
 end

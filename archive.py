@@ -59,6 +59,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("robust3d", "stable"),
         ("verified", "unpatched"),
     ),
+    "quadruped_climb": (
+        ("agile", "steady"),
+        ("climber", "stable"),
+        ("grf_crawl", "basic"),
+    ),
 }
 
 
@@ -263,9 +268,33 @@ def compute_niche(
         perception_tier = "verified" if (s_floor >= 0.8 and spatial_rope) else "unpatched"
         return stride_tier, stability_tier, perception_tier
 
+    if track == "quadruped_climb":
+        fwd_x = float(sim_result.get("mean_forward_x_m", 0.0))
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if fwd_x >= 2.85 and cot < 1.45:
+            speed_tier = "agile"
+        elif fwd_x >= 2.20:
+            speed_tier = "steady"
+        else:
+            speed_tier = "slow"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        climb = float(sim_result.get("ledge_climb_rate", 0.0))
+        if surv >= 0.95 and climb >= 0.95:
+            climb_tier = "climber"
+        elif surv >= 0.80 and climb >= 0.75:
+            climb_tier = "stable"
+        else:
+            climb_tier = "failed"
+
+        use_grf = float(sim_config.get("use_grf_cone_proj", 0.0)) >= 0.5
+        crawl_frac = float(sim_result.get("mean_crawl_frac", 0.0))
+        mode_tier = "grf_crawl" if (use_grf and crawl_frac > 0.05) else "basic"
+        return speed_tier, climb_tier, mode_tier
+
     raise ValueError(
         f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-        "'multilink', 'biped', 'biped3d', 'coupled3d', or 'quadruped3d'."
+        "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', or 'quadruped_climb'."
     )
 
 

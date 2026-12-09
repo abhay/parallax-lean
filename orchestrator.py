@@ -351,6 +351,56 @@ QUADRUPED3D_PROPOSER_SYSTEM_PROMPT = (
     "'k_cp_lat', 'k_yaw_steer')."
 )
 
+QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT = (
+    "You are a closed-loop 3D perception-locomotion co-design researcher. "
+    "Propose a Lean 4 verified joint design coupling Verified-GCT streaming 3D perception "
+    "(`k_window`, `compact_bank_cap`, `s_floor`, `use_spatial_rope`) with a general 12-DOF "
+    "quadruped featuring: (1) full leg-morphology co-design (`l_thigh`, `l_shin`, `half_length`, "
+    "`half_width`, `m_trunk`, `m_leg`, `z_stand`), (2) runtime Jacobian-transpose GRF stance "
+    "allocation with Lean-certified Coulomb friction-cone projection (`use_grf_cone_proj`, "
+    "`grf_mu_est`, `grf_kp_z`, `grf_kd_z`, `grf_k_roll`, `grf_k_pitch`, `grf_kx`, `grf_ky`, "
+    "`grf_k_yaw`), and (3) a certified Trot <-> 3-Foot Static Crawl gait-mode supervisor "
+    "(`h_trot_max`, `crawl_freq`, `crawl_duty`, `crawl_com_shift`) traversing asymmetric "
+    "split left/right 3D step blocks, a tall mid-course climb ledge (10.5-15.0 cm), and "
+    "commanded omnidirectional yaw turns under pushes, yaw kicks, camber, paired friction, "
+    "and perception/IMU blackouts. "
+    "Keep parameters strictly within physical bounds: `5.0 <= m_trunk <= 10.5`, "
+    "`0.75 <= m_leg <= 2.0`, `0.19 <= l_thigh <= 0.27`, `0.19 <= l_shin <= 0.27`, "
+    "`0.17 <= half_length <= 0.28`, `0.10 <= half_width <= 0.185`, "
+    "`0.25 <= z_stand <= 0.84*(l_thigh+l_shin)`, "
+    "`0.05 <= s_floor <= 2.0`, `2 <= k_window <= 64`, `16 <= compact_bank_cap <= 1024`, "
+    "`use_spatial_rope in {0.0, 1.0}`, `use_grf_cone_proj in {0.0, 1.0}`, "
+    "`0.20 <= grf_mu_est <= 0.90`, `0.04 <= h_trot_max <= 0.50`, `0.80 <= crawl_freq <= 2.20`, "
+    "`0.72 <= crawl_duty <= 0.86`, `0.0 <= crawl_com_shift <= 0.075`. "
+    "WORKING PHYSICS REGIME: Enable Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`, "
+    "`k_window in [6, 10]`, `compact_bank_cap in [80, 128]`), runtime GRF cone projection "
+    "(`use_grf_cone_proj = 1.0`, `grf_mu_est in [0.34, 0.48]`, `grf_kp_z in [360, 560]`, "
+    "`grf_kd_z in [28, 48]`, `grf_k_roll in [120, 220]`, `grf_k_pitch in [150, 260]`, "
+    "`grf_kx in [85, 145]`, `grf_ky in [40, 85]`, `grf_k_yaw in [45, 90]`), longer co-designed "
+    "legs (`l_thigh in [0.235, 0.27]`, `l_shin in [0.23, 0.265]`, `z_stand in [0.34, 0.39]`, "
+    "`half_length in [0.235, 0.275]`, `half_width in [0.15, 0.18]`, `m_leg in [0.85, 1.15]`), "
+    "certified crawl supervisor (`h_trot_max in [0.068, 0.095]`, `crawl_freq in [1.70, 2.15]`, "
+    "`crawl_duty in [0.73, 0.79]`, `crawl_com_shift in [0.020, 0.045]`), brisk trot "
+    "(`v_target in [0.92, 1.22]`, `trot_freq in [2.05, 2.50]`, `duty_factor in [0.53, 0.59]`, "
+    "`stride_amp in [0.115, 0.145]`, `swing_lift in [0.068, 0.095]`, `k_step_lift in [1.0, 1.45]`, "
+    "`step_clear_margin in [0.032, 0.052]`), and moderate compliant PD (`kp_abd in [45, 72]`, "
+    "`kp_hip in [58, 86]`, `kp_knee in [62, 90]`, `c_pas in [0.08, 0.20]`). "
+    "HARD PASSING GATES: `passed=True` requires ALL SIX: `survival_rate >= 0.80`, "
+    "`ledge_climb_rate >= 0.75`, `mean_forward_x_m >= 2.20`, `median_peak_yaw_deg <= 26.0`, "
+    "`mean_cot < 2.20`, and `max_torque_ratio <= 1.0`. Target top niche `agile:climber:grf_crawl` "
+    "(`survival_rate >= 0.95`, `ledge_climb_rate >= 0.95`, `mean_forward_x_m >= 2.85`, "
+    "`mean_cot < 1.45`, low slip, low stubs, and low peak torque ratio). "
+    "Prove certificates using `Axioms.Quadruped3D`: `friction_cone_projection_safe`, "
+    "`jacobian_transpose_torque_bound`, `asymmetric_terrain_roll_balance`, "
+    "`gait_mode_switch_safe`, `depth_camera_occlusion_fallback_safe`, "
+    "`quad_3axis_adaptive_drift_cap`, `quad_blackout_four_leg_dissipates`, and "
+    "`ring_bank_bounded_perception_latency`. "
+    "Do NOT write a `module` header (use `import Axioms.Quadruped3D`). "
+    "Output strict JSON with keys: 'hypothesis' (str), 'lean_code' (complete "
+    "QuadrupedClimbCandidate.lean importing Axioms.Quadruped3D with zero sorry or custom axioms), "
+    "and 'sim_config' (dict with all 55 parameters matching the Lean defs)."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -421,6 +471,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Quadruped3D.lean",
         candidate_rel="Quadruped3DCandidate.lean",
         system_prompt=QUADRUPED3D_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "quadruped_climb": TrackSpec(
+        name="quadruped_climb",
+        axiom_rel="Axioms/Quadruped3D.lean",
+        candidate_rel="QuadrupedClimbCandidate.lean",
+        system_prompt=QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -629,6 +685,63 @@ DEFAULT_QUADRUPED3D_FIXED_CONFIG: dict[str, float] = {
     "k_cp_sag": 0.08,
     "k_cp_lat": 0.18,
     "k_yaw_steer": 0.24,
+}
+
+DEFAULT_QUADRUPED_CLIMB_FIXED_CONFIG: dict[str, float] = {
+    "k_window": 8.0,
+    "compact_bank_cap": 96.0,
+    "s_floor": 2.0,
+    "use_spatial_rope": 1.0,
+    "m_trunk": 7.0,
+    "m_leg": 1.05,
+    "l_thigh": 0.245,
+    "l_shin": 0.240,
+    "half_length": 0.245,
+    "half_width": 0.160,
+    "z_stand": 0.355,
+    "k_abd_pas": 1.2,
+    "k_hip_pas": 1.4,
+    "k_knee_pas": 1.6,
+    "c_pas": 0.12,
+    "use_grf_cone_proj": 1.0,
+    "grf_mu_est": 0.42,
+    "grf_kp_z": 440.0,
+    "grf_kd_z": 36.0,
+    "grf_k_roll": 150.0,
+    "grf_k_pitch": 185.0,
+    "grf_kx": 105.0,
+    "grf_ky": 55.0,
+    "grf_k_yaw": 56.0,
+    "kp_abd": 56.0,
+    "kd_abd": 3.4,
+    "kp_hip": 70.0,
+    "kd_hip": 3.8,
+    "kp_knee": 74.0,
+    "kd_knee": 4.0,
+    "kp_roll_z": 0.26,
+    "kd_roll_z": 0.042,
+    "kp_pitch_z": 0.28,
+    "kd_pitch_z": 0.044,
+    "kp_yaw": 0.58,
+    "kd_yaw": 0.095,
+    "adaptive_beta_roll": 3.4,
+    "adaptive_beta_pitch": 3.4,
+    "adaptive_beta_yaw": 3.8,
+    "blackout_damp": 6.5,
+    "h_trot_max": 0.078,
+    "crawl_freq": 1.85,
+    "crawl_duty": 0.76,
+    "crawl_com_shift": 0.032,
+    "v_target": 0.98,
+    "trot_freq": 2.20,
+    "duty_factor": 0.56,
+    "stride_amp": 0.125,
+    "swing_lift": 0.072,
+    "k_step_lift": 1.12,
+    "step_clear_margin": 0.036,
+    "k_cp_sag": 0.11,
+    "k_cp_lat": 0.20,
+    "k_yaw_steer": 0.28,
 }
 
 
@@ -855,6 +968,16 @@ def build_exploration_directive(
                 "`adaptive_beta_roll/pitch/yaw`, `blackout_damp`) for 100% survival over "
                 "randomized uneven 3D step tiles, `mean_forward_x_m >= 3.0 m`, "
                 "`median_peak_yaw_deg <= 12 deg`, minimal toe-stubs, and `mean_cot < 1.35`."
+            )
+        elif track == "quadruped_climb":
+            guidance = (
+                "Jointly co-evolve Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`), "
+                "leg morphology (`l_thigh`, `l_shin`, `half_length`, `half_width`, `z_stand`), "
+                "runtime GRF friction-cone allocation (`use_grf_cone_proj = 1.0`, `grf_mu_est`, "
+                "`grf_kp_z`, `grf_k_roll/pitch`, `grf_kx/ky/k_yaw`), and the certified Trot <-> "
+                "3-Foot Static Crawl supervisor (`h_trot_max`, `crawl_freq`, `crawl_duty`, "
+                "`crawl_com_shift`) for 100% survival, 100% tall-ledge climb (`11-15 cm`), "
+                "`mean_forward_x_m >= 3.0 m`, low slip, minimal toe-stubs, and `mean_cot < 1.35`."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -1397,7 +1520,7 @@ def run_local_check(
             adversarial=adversarial,
             track="coupled3d",
         )
-    else:
+    elif track == "quadruped3d":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1415,6 +1538,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="quadruped3d",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="quadruped_climb",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_QUADRUPED_CLIMB_FIXED_CONFIG,
+            track="quadruped_climb",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="quadruped_climb",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1580,7 +1722,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="gct",
         help=(
             "Discovery track: gct, codesign, coupled, multilink, biped, biped3d, "
-            "coupled3d, or quadruped3d"
+            "coupled3d, quadruped3d, or quadruped_climb"
         ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
