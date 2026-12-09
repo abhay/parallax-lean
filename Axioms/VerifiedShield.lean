@@ -242,6 +242,45 @@ theorem shield_blackout_isolation_dissipates
   exact quad_blackout_four_leg_dissipates c_abd c_hip c_knee hc_a hc_h hc_k
     dq_a1 dq_h1 dq_k1 dq_a2 dq_h2 dq_k2 dq_a3 dq_h3 dq_k3 dq_a4 dq_h4 dq_k4
 
+/-- Theorem 7 (12-DOF Biped Blackout & Occlusion Neural Isolation):
+    When perception health fails (`alpha = 0`) on a 12-DOF bipedal robot (6 DOF per leg:
+    hip yaw, hip roll, hip pitch, knee, ankle pitch, ankle roll), arbitrary corrupted
+    neural torques are annihilated and passive joint damping strictly dissipates total
+    mechanical power across all 12 joints. -/
+theorem shield_biped_blackout_isolation_dissipates
+    (c_hy c_hr c_hp c_k c_ap c_ar : ℝ)
+    (h_hy : 0 ≤ c_hy) (h_hr : 0 ≤ c_hr) (h_hp : 0 ≤ c_hp)
+    (h_k : 0 ≤ c_k) (h_ap : 0 ≤ c_ap) (h_ar : 0 ≤ c_ar)
+    (tl_hy tl_hr tl_hp tl_k tl_ap tl_ar tr_hy tr_hr tr_hp tr_k tr_ap tr_ar : ℝ)
+    (dql_hy dql_hr dql_hp dql_k dql_ap dql_ar dqr_hy dqr_hr dqr_hp dqr_k dqr_ap dqr_ar : ℝ) :
+    (gatedNeuralTorque 0 c_hy tl_hy dql_hy * dql_hy +
+      gatedNeuralTorque 0 c_hr tl_hr dql_hr * dql_hr +
+      gatedNeuralTorque 0 c_hp tl_hp dql_hp * dql_hp +
+      gatedNeuralTorque 0 c_k tl_k dql_k * dql_k +
+      gatedNeuralTorque 0 c_ap tl_ap dql_ap * dql_ap +
+      gatedNeuralTorque 0 c_ar tl_ar dql_ar * dql_ar) +
+    (gatedNeuralTorque 0 c_hy tr_hy dqr_hy * dqr_hy +
+      gatedNeuralTorque 0 c_hr tr_hr dqr_hr * dqr_hr +
+      gatedNeuralTorque 0 c_hp tr_hp dqr_hp * dqr_hp +
+      gatedNeuralTorque 0 c_k tr_k dqr_k * dqr_k +
+      gatedNeuralTorque 0 c_ap tr_ap dqr_ap * dqr_ap +
+      gatedNeuralTorque 0 c_ar tr_ar dqr_ar * dqr_ar) ≤ 0 := by
+  unfold gatedNeuralTorque
+  simp only [zero_mul, zero_sub]
+  have h1 : 0 ≤ c_hy * dql_hy ^ 2 := mul_nonneg h_hy (sq_nonneg _)
+  have h2 : 0 ≤ c_hr * dql_hr ^ 2 := mul_nonneg h_hr (sq_nonneg _)
+  have h3 : 0 ≤ c_hp * dql_hp ^ 2 := mul_nonneg h_hp (sq_nonneg _)
+  have h4 : 0 ≤ c_k * dql_k ^ 2 := mul_nonneg h_k (sq_nonneg _)
+  have h5 : 0 ≤ c_ap * dql_ap ^ 2 := mul_nonneg h_ap (sq_nonneg _)
+  have h6 : 0 ≤ c_ar * dql_ar ^ 2 := mul_nonneg h_ar (sq_nonneg _)
+  have h7 : 0 ≤ c_hy * dqr_hy ^ 2 := mul_nonneg h_hy (sq_nonneg _)
+  have h8 : 0 ≤ c_hr * dqr_hr ^ 2 := mul_nonneg h_hr (sq_nonneg _)
+  have h9 : 0 ≤ c_hp * dqr_hp ^ 2 := mul_nonneg h_hp (sq_nonneg _)
+  have h10 : 0 ≤ c_k * dqr_k ^ 2 := mul_nonneg h_k (sq_nonneg _)
+  have h11 : 0 ≤ c_ap * dqr_ap ^ 2 := mul_nonneg h_ap (sq_nonneg _)
+  have h12 : 0 ≤ c_ar * dqr_ar ^ 2 := mul_nonneg h_ar (sq_nonneg _)
+  nlinarith
+
 end VerifiedShield
 
 end

@@ -512,6 +512,49 @@ VERIFIED_SHIELD_PROPOSER_SYSTEM_PROMPT = (
     "axioms), and 'sim_config' (dict with all parameters matching the Lean defs)."
 )
 
+BIPED3D_CLIMB_PROPOSER_SYSTEM_PROMPT = (
+    "You are an expert formal-methods, 3D humanoid stair-climbing, ZMP balance, and neural "
+    "safety-shield engineer. "
+    "Co-design a 12-DOF free-floating 3D biped with Verified-GCT streaming 3D depth perception, "
+    "lift-first stair climbing, stair-tread overhang avoidance, adaptive icy-stair ZMP & "
+    "friction-cone protection, and a Lean-Certified Runtime Safety Shield wrapping a 2-layer "
+    "tanh MLP residual locomotion policy across a 2-step ascending/descending 3D staircase "
+    "with a slippery icy summit tread (`mu_ice = 0.22-0.32`), lateral/sagittal/yaw pushes, "
+    "IMU blackouts, 42% chest-depth-camera edge blanking, and 2 OOD neural hallucination bursts. "
+    "WORKING PHYSICS REGIME: Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`, "
+    "`k_window in [6, 10]`, `compact_bank_cap in [96, 128]`), wide-support biped morphology "
+    "(`m_torso in [3.8, 4.8]`, `m_leg in [1.35, 1.65]`, `l_leg in [0.84, 0.90]`, "
+    "`hip_half_width in [0.145, 0.178]`, `foot_half_width in [0.075, 0.092]`, "
+    "`foot_half_length in [0.155, 0.178]`), stair & ice-ZMP shield controls "
+    "(`climb_lift_delay in [0.05, 0.16]`, `k_climb_pitch in [0.90, 1.65]`, "
+    "`edge_avoid_margin in [0.015, 0.040]`, `mu_ice_floor in [0.16, 0.26]`, "
+    "`slip_cone_decay in [0.45, 0.85]`, `ice_vel_scale in [0.75, 0.92]`, "
+    "`zmp_margin in [0.015, 0.036]`, `shield_enabled = 1.0`, "
+    "`neural_policy_gain in [0.50, 0.90]`, `tau_max_shield in [38.0, 44.0]`, "
+    "`tau_res_cap in [2.0, 4.2]`, `dtau_rate_cap in [24.0, 34.0]`, "
+    "`cbf_tilt_max in [0.36, 0.52]`, `cbf_gamma_dt in [0.16, 0.36]`, `cov_min_gate = 0.20`), "
+    "and stair gait (`v_target in [0.70, 0.86]`, `gait_amp in [0.42, 0.48]`, "
+    "`gait_freq in [1.96, 2.12]`, `ankle_pushoff in [9.5, 13.0]`, "
+    "`swing_knee_lift in [0.58, 0.72]`, `k_step_lift in [10.0, 13.5]`, "
+    "`step_clear_margin in [0.035, 0.058]`, `kp_yaw in [42.0, 62.0]`). "
+    "HARD PASSING GATES: `passed=True` requires ALL: `survival_rate >= 0.80`, "
+    "`stair_clear_rate >= 0.75`, `mean_forward_x_m >= 2.25`, `mean_cot <= 3.10`, "
+    "`mean_toe_stubs <= 6.5`, `total_slew_violations == 0`, `shield_enabled >= 0.5`, "
+    "`neural_policy_gain >= 0.35`, and `intervention_rate <= 0.45`. "
+    "Target top niche `agile:stair_shield:verified_biped` (`survival_rate >= 0.90`, "
+    "`stair_clear_rate >= 0.85`, `mean_forward_x_m >= 2.75`, `mean_cot < 2.60`, "
+    "`intervention_rate <= 0.35`, `total_slew_violations == 0`). "
+    "Prove certificates using `Axioms.VerifiedShield` (which re-exports `Axioms.Biped3D` and "
+    "`Axioms.Coupled3D`): `biped_stair_edge_margin_safe`, `biped_lift_first_stair_clearance`, "
+    "`biped_adaptive_ice_ankle_zmp_safe`, `shield_minimal_intervention_box`, "
+    "`shield_rate_and_saturation_safe`, `shield_cbf_tilt_invariance`, "
+    "`shield_biped_blackout_isolation_dissipates`, and `ring_bank_bounded_perception_latency`. "
+    "Do NOT write a `module` header (use `import Axioms.VerifiedShield`). "
+    "Output strict JSON with keys: 'hypothesis' (str), 'lean_code' (complete "
+    "Biped3DClimbCandidate.lean importing Axioms.VerifiedShield with zero sorry or custom "
+    "axioms), and 'sim_config' (dict with all parameters matching the Lean defs)."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -600,6 +643,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/VerifiedShield.lean",
         candidate_rel="VerifiedShieldCandidate.lean",
         system_prompt=VERIFIED_SHIELD_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "biped3d_climb": TrackSpec(
+        name="biped3d_climb",
+        axiom_rel="Axioms/VerifiedShield.lean",
+        candidate_rel="Biped3DClimbCandidate.lean",
+        system_prompt=BIPED3D_CLIMB_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -991,6 +1040,80 @@ DEFAULT_VERIFIED_SHIELD_FIXED_CONFIG: dict[str, float] = {
     "step_clear_margin": 0.050,
     "k_cp_sag": 0.12,
     "k_cp_lat": 0.23,
+}
+
+DEFAULT_BIPED3D_CLIMB_FIXED_CONFIG: dict[str, float] = {
+    **DEFAULT_COUPLED3D_FIXED_CONFIG,
+    "k_window": 8.0,
+    "compact_bank_cap": 112.0,
+    "s_floor": 2.0,
+    "use_spatial_rope": 1.0,
+    "m_torso": 4.2,
+    "m_leg": 1.48,
+    "l_leg": 0.86,
+    "l_torso": 0.36,
+    "hip_half_width": 0.165,
+    "foot_half_width": 0.085,
+    "foot_half_length": 0.170,
+    "k_hip_yaw": 0.8,
+    "k_hip_roll": 1.8,
+    "k_hip_pitch": 1.0,
+    "k_knee": 1.8,
+    "k_bi": 0.0,
+    "c_pas": 0.06,
+    "ankle_pitch_stiff": 15.0,
+    "ankle_pitch_damp": 3.8,
+    "ankle_roll_stiff": 26.0,
+    "ankle_roll_damp": 6.0,
+    "kp_yaw": 48.0,
+    "kd_yaw": 7.0,
+    "tau_yaw_cap": 14.0,
+    "yaw_sw_align": 0.0,
+    "k_yaw_steer": 0.0,
+    "kp_roll": 78.0,
+    "kd_roll": 7.4,
+    "kp_pitch": 80.0,
+    "kd_pitch": 7.8,
+    "kp_knee": 64.0,
+    "kd_knee": 5.0,
+    "kp_ankle_pitch": 24.0,
+    "kd_ankle_pitch": 3.0,
+    "kp_ankle_roll": 20.0,
+    "kd_ankle_roll": 2.8,
+    "ankle_deadband": 0.04,
+    "adaptive_beta_roll": 3.0,
+    "adaptive_beta_pitch": 3.0,
+    "adaptive_beta_yaw": 3.0,
+    "blackout_damp": 12.0,
+    "pitch_blackout_gain": 0.50,
+    "climb_lift_delay": 0.10,
+    "k_climb_pitch": 1.25,
+    "edge_avoid_margin": 0.022,
+    "mu_ice_floor": 0.22,
+    "slip_cone_decay": 0.65,
+    "ice_vel_scale": 0.84,
+    "zmp_margin": 0.024,
+    "shield_enabled": 1.0,
+    "neural_policy_gain": 0.72,
+    "tau_max_shield": 42.0,
+    "tau_res_cap": 2.8,
+    "dtau_rate_cap": 30.0,
+    "cbf_tilt_max": 0.44,
+    "cbf_gamma_dt": 0.24,
+    "cbf_corr_gain": 85.0,
+    "cov_min_gate": 0.20,
+    "v_target": 0.78,
+    "gait_amp": 0.45,
+    "gait_freq": 2.04,
+    "roll_sway_amp": 0.012,
+    "pitch_lean_ref": 0.089,
+    "ankle_pushoff": 11.5,
+    "swing_knee_lift": 0.64,
+    "k_step_lift": 11.5,
+    "step_clear_margin": 0.048,
+    "k_cp_sag": 0.44,
+    "k_cp_lat": 0.27,
+    "k_retract": 0.03,
 }
 
 
@@ -1929,7 +2052,7 @@ def run_local_check(
             adversarial=adversarial,
             track="quadruped_parkour",
         )
-    else:
+    elif track == "verified_shield":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1947,6 +2070,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="verified_shield",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="biped3d_climb",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_BIPED3D_CLIMB_FIXED_CONFIG,
+            track="biped3d_climb",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="biped3d_climb",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -2118,7 +2260,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="gct",
         help=(
             "Discovery track: gct, codesign, coupled, multilink, biped, biped3d, "
-            "coupled3d, quadruped3d, quadruped_climb, quadruped_parkour, or verified_shield"
+            "coupled3d, quadruped3d, quadruped_climb, quadruped_parkour, "
+            "verified_shield, or biped3d_climb"
         ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")

@@ -256,6 +256,26 @@ VERIFIED_SHIELD_PARAM_SPECS: dict[str, str] = {
     "cov_min_gate": "float",
 }
 
+BIPED3D_CLIMB_PARAM_SPECS: dict[str, str] = {
+    **COUPLED3D_PARAM_SPECS,
+    "climb_lift_delay": "float",
+    "k_climb_pitch": "float",
+    "edge_avoid_margin": "float",
+    "mu_ice_floor": "float",
+    "slip_cone_decay": "float",
+    "ice_vel_scale": "float",
+    "zmp_margin": "float",
+    "shield_enabled": "float",
+    "neural_policy_gain": "float",
+    "tau_max_shield": "float",
+    "tau_res_cap": "float",
+    "dtau_rate_cap": "float",
+    "cbf_tilt_max": "float",
+    "cbf_gamma_dt": "float",
+    "cbf_corr_gain": "float",
+    "cov_min_gate": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -489,6 +509,11 @@ def extract_verified_shield_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, VERIFIED_SHIELD_PARAM_SPECS)
 
 
+def extract_biped3d_climb_params(lean_source: str) -> dict[str, Any]:
+    """Extract 12-DOF 3D biped stair-climb, ice-ZMP, and safety-shield `def` bindings."""
+    return _extract_params(lean_source, BIPED3D_CLIMB_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -536,11 +561,13 @@ def reconcile_sim_config(
         lean_params = extract_quadruped_parkour_params(lean_source)
     elif normalized_track == "verified_shield":
         lean_params = extract_verified_shield_params(lean_source)
+    elif normalized_track == "biped3d_climb":
+        lean_params = extract_biped3d_climb_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
             "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
-            "'quadruped_climb', 'quadruped_parkour', or 'verified_shield'."
+            "'quadruped_climb', 'quadruped_parkour', 'verified_shield', or 'biped3d_climb'."
         )
 
     effective_config = dict(proposed_config)

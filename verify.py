@@ -208,6 +208,7 @@ TRACK_FALSIFIERS: dict[str, str] = {
     "quadruped_climb": "falsify_quadruped_climb_mujoco.py",
     "quadruped_parkour": "falsify_quadruped_parkour_mujoco.py",
     "verified_shield": "falsify_verified_shield_mujoco.py",
+    "biped3d_climb": "falsify_biped3d_climb_mujoco.py",
 }
 
 

@@ -114,6 +114,13 @@ def _worker_main() -> None:
                     result = falsify_verified_shield_mujoco.run_adversarial_suite(cfg)
                 else:
                     result = falsify_verified_shield_mujoco.simulate_verified_shield_mujoco(cfg)
+            elif track == "biped3d_climb":
+                import falsify_biped3d_climb_mujoco
+
+                if adversarial:
+                    result = falsify_biped3d_climb_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_biped3d_climb_mujoco.simulate_biped3d_climb_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

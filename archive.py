@@ -74,6 +74,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("surgical", "guarded"),
         ("verified_shield", "unshielded"),
     ),
+    "biped3d_climb": (
+        ("agile", "steady"),
+        ("stair_shield", "climber"),
+        ("verified_biped", "basic"),
+    ),
 }
 
 
@@ -353,10 +358,36 @@ def compute_niche(
         arch_tier = "verified_shield" if (shield_on and nn_active) else "unshielded"
         return speed_tier, minimality_tier, arch_tier
 
+    if track == "biped3d_climb":
+        fwd_x = float(sim_result.get("mean_forward_x_m", 0.0))
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if fwd_x >= 2.75 and cot < 2.60:
+            speed_tier = "agile"
+        elif fwd_x >= 2.25:
+            speed_tier = "steady"
+        else:
+            speed_tier = "slow"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        clr = float(sim_result.get("stair_clear_rate", 0.0))
+        slew_v = int(sim_result.get("total_slew_violations", 1))
+        int_rate = float(sim_result.get("intervention_rate", 1.0))
+        if surv >= 0.90 and clr >= 0.85 and slew_v == 0 and int_rate <= 0.35:
+            climb_tier = "stair_shield"
+        elif surv >= 0.80 and clr >= 0.75 and slew_v == 0:
+            climb_tier = "climber"
+        else:
+            climb_tier = "failed"
+
+        shield_on = float(sim_config.get("shield_enabled", 0.0)) >= 0.5
+        s_floor = float(sim_config.get("s_floor", 0.0))
+        arch_tier = "verified_biped" if (shield_on and s_floor >= 0.8) else "basic"
+        return speed_tier, climb_tier, arch_tier
+
     raise ValueError(
         f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
         "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
-        "'quadruped_climb', 'quadruped_parkour', or 'verified_shield'."
+        "'quadruped_climb', 'quadruped_parkour', 'verified_shield', or 'biped3d_climb'."
     )
 
 

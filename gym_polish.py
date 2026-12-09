@@ -70,6 +70,25 @@ POLISH_SPECS: dict[str, dict[str, tuple[float, float, float]]] = {
         "stride_amp": (0.125, 0.160, 0.008),
         "swing_lift": (0.070, 0.105, 0.008),
     },
+    "biped3d_climb": {
+        "climb_lift_delay": (0.03, 0.22, 0.025),
+        "k_climb_pitch": (0.55, 1.85, 0.15),
+        "edge_avoid_margin": (0.010, 0.050, 0.006),
+        "mu_ice_floor": (0.14, 0.28, 0.025),
+        "slip_cone_decay": (0.35, 0.92, 0.08),
+        "ice_vel_scale": (0.68, 0.96, 0.05),
+        "zmp_margin": (0.012, 0.042, 0.005),
+        "neural_policy_gain": (0.45, 1.00, 0.08),
+        "tau_res_cap": (1.6, 5.0, 0.4),
+        "dtau_rate_cap": (20.0, 36.0, 2.5),
+        "kp_yaw": (36.0, 68.0, 4.0),
+        "ankle_pushoff": (8.0, 14.0, 0.8),
+        "v_target": (0.64, 0.90, 0.04),
+        "gait_amp": (0.38, 0.50, 0.02),
+        "gait_freq": (1.88, 2.20, 0.04),
+        "swing_knee_lift": (0.54, 0.78, 0.04),
+        "k_step_lift": (8.5, 14.0, 0.8),
+    },
     "quadruped3d": {
         "v_target": (0.80, 1.35, 0.06),
         "trot_freq": (2.00, 2.85, 0.08),
@@ -524,10 +543,69 @@ def _camera_screen_verified_shield(
         estimator.close()
 
 
+def _camera_screen_biped3d_climb(
+    sim_config: dict[str, Any],
+    *,
+    adversarial: bool = False,
+    n_episodes: int = 4,
+) -> dict[str, Any]:
+    """Run live 64x80 occluded depth-cam verification on `--track biped3d_climb`."""
+    from falsify_biped3d_climb_mujoco import (
+        DEFAULT_UNSHIELDED_BIPED_CLIMB_BASELINE,
+        BipedDepthEstimator,
+        evaluate_biped3d_climb_mujoco,
+    )
+
+    cfg = {**DEFAULT_UNSHIELDED_BIPED_CLIMB_BASELINE, **sim_config}
+    estimator = BipedDepthEstimator(
+        s_floor=float(cfg.get("s_floor", 0.20)),
+        use_spatial_rope=float(cfg.get("use_spatial_rope", 0.0)) >= 0.5,
+        compact_bank_cap=int(round(float(cfg.get("compact_bank_cap", 112.0)))),
+    )
+    try:
+        if adversarial:
+            res = evaluate_biped3d_climb_mujoco(
+                cfg,
+                n_episodes=n_episodes,
+                seed=500,
+                riser_range=(0.046, 0.066),
+                mu_ice_range=(0.16, 0.24),
+                lat_push_max_n=14.5,
+                sag_push_max_n=11.5,
+                yaw_push_max_nm=2.8,
+                blackout_dur_s=0.30,
+                hallucination_bursts=3,
+                perception_fn=estimator,
+            )
+        else:
+            res = evaluate_biped3d_climb_mujoco(
+                cfg,
+                n_episodes=n_episodes,
+                seed=0,
+                perception_fn=estimator,
+            )
+        return {
+            "passed": bool(res.get("passed", False)),
+            "survival_rate": float(res.get("survival_rate", 0.0)),
+            "summit_rate": float(res.get("summit_rate", 0.0)),
+            "stair_clear_rate": float(res.get("stair_clear_rate", 0.0)),
+            "mean_forward_x_m": float(res.get("mean_forward_x_m", 0.0)),
+            "mean_cot": float(res.get("mean_cot", 0.0)),
+            "mean_toe_stubs": float(res.get("mean_toe_stubs", 0.0)),
+            "intervention_rate": float(res.get("intervention_rate", 1.0)),
+            "total_slew_violations": int(res.get("total_slew_violations", 0)),
+            "frames_rendered": int(estimator.frames_rendered),
+            "occlusion_frames": int(estimator.occlusion_frames),
+        }
+    finally:
+        estimator.close()
+
+
 CAMERA_SCREEN_HOOKS: dict[str, Callable[..., dict[str, Any]]] = {
     "quadruped_climb": _camera_screen_quadruped_climb,
     "quadruped_parkour": _camera_screen_quadruped_parkour,
     "verified_shield": _camera_screen_verified_shield,
+    "biped3d_climb": _camera_screen_biped3d_climb,
 }
 
 

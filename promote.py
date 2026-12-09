@@ -56,6 +56,7 @@ OUTER_CANDIDATE_NAMESPACES: frozenset[str] = frozenset(
         "QuadrupedClimbCandidate",
         "QuadrupedParkourCandidate",
         "VerifiedShieldCandidate",
+        "Biped3DClimbCandidate",
     }
 )
 IMPORT_LINE_RE = re.compile(r"^\s*import\s+[\w.]+\s*$")

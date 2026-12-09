@@ -204,6 +204,64 @@ theorem touchdown_velocity_error_bound (b : Biped3DModel) (v_com dq_swing delta 
   rw [h_eq, abs_neg, abs_mul, abs_of_pos hl_pos]
   exact mul_le_mul_of_nonneg_left h_err (le_of_lt hl_pos)
 
+/-- Stair-tread full-sole overhang certificate: given a stair tread centered at `x_center`
+    with half-depth `half_tread`, foot sole half-length `b.foot_half_length`, horizontal
+    perception error `|x_est - x_center| ≤ eps_x`, and safety margin `m_edge > 0`,
+    commanding foot center `|x_foot - x_est| ≤ half_tread - b.foot_half_length - eps_x - m_edge`
+    guarantees the entire foot sole `[x_foot - foot_hl, x_foot + foot_hl]` lies strictly
+    inside the flat stair tread with at least `m_edge > 0` clearance from both edges. -/
+theorem biped_stair_edge_margin_safe
+    (b : Biped3DModel) (x_foot x_est x_center half_tread eps_x m_edge : ℝ)
+    (h_mpos : 0 < m_edge)
+    (h_loc : |x_est - x_center| ≤ eps_x)
+    (h_cmd : |x_foot - x_est| ≤ half_tread - b.foot_half_length - eps_x - m_edge) :
+    |x_foot - x_center| + b.foot_half_length ≤ half_tread - m_edge ∧
+      m_edge ≤ half_tread - (|x_foot - x_center| + b.foot_half_length) ∧
+      0 < half_tread - (|x_foot - x_center| + b.foot_half_length) := by
+  have h_tri : |x_foot - x_center| ≤ |x_foot - x_est| + |x_est - x_center| := by
+    have heq : x_foot - x_center = (x_foot - x_est) + (x_est - x_center) := by ring
+    rw [heq]
+    exact abs_add_le _ _
+  have h_bound : |x_foot - x_center| + b.foot_half_length ≤ half_tread - m_edge := by linarith
+  refine ⟨h_bound, ?_, ?_⟩ <;> linarith
+
+/-- Lift-first stair riser clearance certificate: if swing apex elevation satisfies
+    `h_est + eps_z + h_margin ≤ h_apex` under bounded riser perception error
+    `|h_est - h_riser| ≤ eps_z` with `h_margin > 0`, true vertical toe clearance
+    above the stair riser is strictly at least `h_margin > 0`. -/
+theorem biped_lift_first_stair_clearance
+    (h_apex h_riser h_est eps_z h_margin : ℝ)
+    (h_mpos : 0 < h_margin)
+    (h_perc : |h_est - h_riser| ≤ eps_z)
+    (h_cmd : h_est + eps_z + h_margin ≤ h_apex) :
+    h_margin ≤ h_apex - h_riser ∧ 0 < h_apex - h_riser := by
+  have h_lb : -(h_est - h_riser) ≤ eps_z := by linarith [(abs_le.mp h_perc).1]
+  refine ⟨by linarith, by linarith⟩
+
+/-- Coupled icy-stair ZMP and 3D Coulomb friction-cone certificate: on a slippery stair tread
+    with friction `mu_ice ≥ mu_eff ≥ 0` and normal load `f_z > 0`, keeping ankle torque within
+    `f_z * (b.foot_half_length - zmp_margin)` (`0 ≤ zmp_margin ≤ b.foot_half_length`) and L1
+    shear within `mu_eff * f_z` guarantees BOTH interior ZMP stability with margin `zmp_margin`
+    AND strict non-slip under the true icy Euclidean friction cone. -/
+theorem biped_adaptive_ice_ankle_zmp_safe
+    (b : Biped3DModel) (tau_ankle fx fy f_z mu_eff mu_ice zmp_margin : ℝ)
+    (h_fz : 0 < f_z)
+    (h_eff_nn : 0 ≤ mu_eff)
+    (h_eff_le : mu_eff ≤ mu_ice)
+    (h_tau : |tau_ankle| ≤ f_z * (b.foot_half_length - zmp_margin))
+    (h_l1 : |fx| + |fy| ≤ mu_eff * f_z) :
+    |tau_ankle / f_z| + zmp_margin ≤ b.foot_half_length ∧
+      fx ^ 2 + fy ^ 2 ≤ (mu_ice * f_z) ^ 2 := by
+  have h_zmp : |tau_ankle / f_z| ≤ b.foot_half_length - zmp_margin := by
+    rw [abs_div, abs_of_pos h_fz, div_le_iff₀ h_fz]
+    linarith
+  have h_ice_nn : 0 ≤ mu_ice := le_trans h_eff_nn h_eff_le
+  have h_l1_ice : |fx| + |fy| ≤ mu_ice * f_z := by
+    have h_mono : mu_eff * f_z ≤ mu_ice * f_z :=
+      mul_le_mul_of_nonneg_right h_eff_le (le_of_lt h_fz)
+    exact le_trans h_l1 h_mono
+  exact ⟨by linarith, coulomb_3d_friction_cone_safe fx fy f_z mu_ice h_ice_nn (le_of_lt h_fz) h_l1_ice⟩
+
 end Biped3D
 
 end
