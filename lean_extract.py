@@ -241,6 +241,21 @@ QUADRUPED_PARKOUR_PARAM_SPECS: dict[str, str] = {
     "ice_vel_scale": "float",
 }
 
+VERIFIED_SHIELD_PARAM_SPECS: dict[str, str] = {
+    **QUADRUPED_PARKOUR_PARAM_SPECS,
+    "shield_enabled": "float",
+    "neural_policy_gain": "float",
+    "tau_max_shield": "float",
+    "tau_res_cap": "float",
+    "dtau_rate_cap": "float",
+    "grf_trust_radius": "float",
+    "foothold_trust_radius": "float",
+    "cbf_tilt_max": "float",
+    "cbf_gamma_dt": "float",
+    "cbf_corr_gain": "float",
+    "cov_min_gate": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -469,6 +484,11 @@ def extract_quadruped_parkour_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, QUADRUPED_PARKOUR_PARAM_SPECS)
 
 
+def extract_verified_shield_params(lean_source: str) -> dict[str, Any]:
+    """Extract neural-policy + Lean runtime safety shield parameter `def` bindings."""
+    return _extract_params(lean_source, VERIFIED_SHIELD_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -514,11 +534,13 @@ def reconcile_sim_config(
         lean_params = extract_quadruped_climb_params(lean_source)
     elif normalized_track == "quadruped_parkour":
         lean_params = extract_quadruped_parkour_params(lean_source)
+    elif normalized_track == "verified_shield":
+        lean_params = extract_verified_shield_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
             "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
-            "'quadruped_climb', or 'quadruped_parkour'."
+            "'quadruped_climb', 'quadruped_parkour', or 'verified_shield'."
         )
 
     effective_config = dict(proposed_config)

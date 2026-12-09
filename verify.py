@@ -26,6 +26,7 @@ OPTIONAL_IMMUTABLE_AXIOM_FILES: tuple[str, ...] = (
     "Axioms/Biped3D.lean",
     "Axioms/Coupled3D.lean",
     "Axioms/Quadruped3D.lean",
+    "Axioms/VerifiedShield.lean",
 )
 
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -206,6 +207,7 @@ TRACK_FALSIFIERS: dict[str, str] = {
     "quadruped3d": "falsify_quadruped3d_mujoco.py",
     "quadruped_climb": "falsify_quadruped_climb_mujoco.py",
     "quadruped_parkour": "falsify_quadruped_parkour_mujoco.py",
+    "verified_shield": "falsify_verified_shield_mujoco.py",
 }
 
 

@@ -472,6 +472,46 @@ QUADRUPED_PARKOUR_PROPOSER_SYSTEM_PROMPT = (
     "axioms), and 'sim_config' (dict with all 60 parameters matching the Lean defs)."
 )
 
+VERIFIED_SHIELD_PROPOSER_SYSTEM_PROMPT = (
+    "You are an expert formal-methods, control-barrier-function (CBF), and neural-locomotion "
+    "safety-shield engineer. "
+    "Co-design a minimally invasive Lean-Certified Runtime Safety Shield wrapping a 2-layer tanh "
+    "MLP residual locomotion policy on the 12-DOF stepping-stone, open-chasm, and slippery-ice "
+    "parkour terrain under severe OOD shifts (42% depth edge-blanking, IMU blackouts, lateral/"
+    "sagittal/yaw pushes, slippery ice patches `mu=0.20-0.28`, and randomized OOD neural policy "
+    "hallucination bursts). "
+    "Co-design: (1) Verified-GCT streaming 3D perception (`s_floor = 2.0`, "
+    "`use_spatial_rope = 1.0`, `k_window in [6, 12]`, `compact_bank_cap in [96, 160]`), "
+    "(2) neural residual policy coupling "
+    "(`shield_enabled = 1.0`, `neural_policy_gain in [0.45, 1.00]`), (3) Lean-certified runtime "
+    "shield envelope (`tau_max_shield in [30.0, 36.0]`, `tau_res_cap in [1.6, 5.5]`, "
+    "`dtau_rate_cap in [18.0, 32.0]`, `grf_trust_radius in [5.5, 18.0]`, "
+    "`foothold_trust_radius in [0.020, 0.060]`, `stone_margin in [0.052, 0.080]`, "
+    "`gap_reach_gain in [1.15, 1.50]`, `mu_ice_floor in [0.16, 0.26]`, "
+    "`slip_cone_decay in [0.65, 0.96]`, `ice_vel_scale in [0.76, 0.95]`, "
+    "`cbf_tilt_max in [0.32, 0.55]`, `cbf_gamma_dt in [0.14, 0.42]`, "
+    "`cbf_corr_gain in [100.0, 220.0]`, `cov_min_gate in [0.24, 0.42]`, "
+    "`blackout_damp in [6.0, 12.0]`), and (4) agile parkour gait (`v_target in [1.10, 1.32]`, "
+    "`trot_freq in [2.25, 2.60]`, `duty_factor in [0.54, 0.60]`, "
+    "`stride_amp in [0.135, 0.158]`, `swing_lift in [0.075, 0.102]`). "
+    "HARD PASSING GATES: `passed=True` requires ALL: `survival_rate >= 0.85`, "
+    "`canyon_clear_rate >= 0.80`, `mean_forward_x_m >= 3.80`, `mean_cot <= 2.40`, "
+    "`mean_gap_drops <= 1.25`, `total_slew_violations == 0`, `max_cone_violation_rate <= 0.015`, "
+    "`shield_enabled >= 0.5`, `neural_policy_gain >= 0.35`, and `intervention_rate <= 0.45`. "
+    "Target top niche `agile:surgical:verified_shield` (`survival_rate >= 0.95`, "
+    "`canyon_clear_rate >= 0.95`, `mean_forward_x_m >= 4.20`, `mean_cot < 1.65`, "
+    "`intervention_rate <= 0.25`, `total_slew_violations == 0`). "
+    "Prove ALL SIX safety-shield certificates using `Axioms.VerifiedShield`: "
+    "`shield_minimal_intervention_box`, `shield_rate_and_saturation_safe`, "
+    "`shield_neural_grf_cone_invariant`, `shield_neural_foothold_barrier`, "
+    "`shield_cbf_tilt_invariance`, `shield_blackout_isolation_dissipates`, plus "
+    "`ring_bank_bounded_perception_latency`. "
+    "Do NOT write a `module` header (use `import Axioms.VerifiedShield`). "
+    "Output strict JSON with keys: 'hypothesis' (str), 'lean_code' (complete "
+    "VerifiedShieldCandidate.lean importing Axioms.VerifiedShield with zero sorry or custom "
+    "axioms), and 'sim_config' (dict with all parameters matching the Lean defs)."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -554,6 +594,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Quadruped3D.lean",
         candidate_rel="QuadrupedParkourCandidate.lean",
         system_prompt=QUADRUPED_PARKOUR_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "verified_shield": TrackSpec(
+        name="verified_shield",
+        axiom_rel="Axioms/VerifiedShield.lean",
+        candidate_rel="VerifiedShieldCandidate.lean",
+        system_prompt=VERIFIED_SHIELD_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -886,6 +932,65 @@ DEFAULT_QUADRUPED_PARKOUR_FIXED_CONFIG: dict[str, float] = {
     "k_cp_sag": 0.11,
     "k_cp_lat": 0.22,
     "k_yaw_steer": 0.24,
+}
+
+DEFAULT_VERIFIED_SHIELD_FIXED_CONFIG: dict[str, float] = {
+    **DEFAULT_QUADRUPED_PARKOUR_FIXED_CONFIG,
+    "k_window": 10.0,
+    "compact_bank_cap": 128.0,
+    "m_trunk": 8.8,
+    "l_thigh": 0.268,
+    "l_shin": 0.263,
+    "half_length": 0.276,
+    "half_width": 0.180,
+    "z_stand": 0.382,
+    "k_abd_pas": 1.5,
+    "k_hip_pas": 1.7,
+    "k_knee_pas": 1.9,
+    "c_pas": 0.09,
+    "grf_mu_est": 0.46,
+    "grf_kp_z": 540.0,
+    "grf_k_roll": 210.0,
+    "grf_k_pitch": 250.0,
+    "grf_kx": 140.0,
+    "grf_ky": 80.0,
+    "grf_k_yaw": 85.0,
+    "stance_pd_scale": 0.55,
+    "grf_td_ramp": 0.08,
+    "shield_enabled": 1.0,
+    "neural_policy_gain": 0.75,
+    "tau_max_shield": 35.0,
+    "tau_res_cap": 2.6,
+    "dtau_rate_cap": 28.0,
+    "grf_trust_radius": 8.5,
+    "foothold_trust_radius": 0.032,
+    "stone_margin": 0.070,
+    "gap_reach_gain": 1.42,
+    "mu_ice_floor": 0.22,
+    "slip_cone_decay": 0.85,
+    "ice_vel_scale": 0.86,
+    "cbf_tilt_max": 0.44,
+    "cbf_gamma_dt": 0.25,
+    "cbf_corr_gain": 150.0,
+    "cov_min_gate": 0.32,
+    "blackout_damp": 8.0,
+    "kp_roll_z": 0.30,
+    "kd_roll_z": 0.045,
+    "kp_pitch_z": 0.32,
+    "kd_pitch_z": 0.045,
+    "kp_yaw": 0.66,
+    "adaptive_beta_roll": 3.8,
+    "adaptive_beta_pitch": 3.8,
+    "adaptive_beta_yaw": 4.2,
+    "v_target": 1.20,
+    "trot_freq": 2.38,
+    "duty_factor": 0.57,
+    "stride_amp": 0.148,
+    "swing_lift": 0.090,
+    "k_step_lift": 1.35,
+    "step_clear_margin": 0.050,
+    "k_cp_sag": 0.12,
+    "k_cp_lat": 0.23,
 }
 
 
@@ -1805,7 +1910,7 @@ def run_local_check(
             adversarial=adversarial,
             track="quadruped_climb",
         )
-    else:
+    elif track == "quadruped_parkour":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1823,6 +1928,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="quadruped_parkour",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="verified_shield",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_VERIFIED_SHIELD_FIXED_CONFIG,
+            track="verified_shield",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="verified_shield",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1994,7 +2118,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="gct",
         help=(
             "Discovery track: gct, codesign, coupled, multilink, biped, biped3d, "
-            "coupled3d, quadruped3d, quadruped_climb, or quadruped_parkour"
+            "coupled3d, quadruped3d, quadruped_climb, quadruped_parkour, or verified_shield"
         ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")

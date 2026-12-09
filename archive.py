@@ -69,6 +69,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("clean_gaps", "stable"),
         ("stone_ice", "basic"),
     ),
+    "verified_shield": (
+        ("agile", "steady"),
+        ("surgical", "guarded"),
+        ("verified_shield", "unshielded"),
+    ),
 }
 
 
@@ -322,10 +327,36 @@ def compute_niche(
         mode_tier = "stone_ice" if (has_stone and has_ice) else "basic"
         return speed_tier, gap_tier, mode_tier
 
+    if track == "verified_shield":
+        fwd_x = float(sim_result.get("mean_forward_x_m", 0.0))
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if fwd_x >= 4.20 and cot < 1.65:
+            speed_tier = "agile"
+        elif fwd_x >= 3.50:
+            speed_tier = "steady"
+        else:
+            speed_tier = "slow"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        canyon = float(sim_result.get("canyon_clear_rate", 0.0))
+        int_rate = float(sim_result.get("intervention_rate", 1.0))
+        slew_v = int(sim_result.get("total_slew_violations", 1))
+        if surv >= 0.95 and canyon >= 0.95 and int_rate <= 0.25 and slew_v == 0:
+            minimality_tier = "surgical"
+        elif surv >= 0.85 and canyon >= 0.80 and int_rate <= 0.45 and slew_v == 0:
+            minimality_tier = "guarded"
+        else:
+            minimality_tier = "unsafe"
+
+        shield_on = float(sim_config.get("shield_enabled", 0.0)) >= 0.5
+        nn_active = float(sim_config.get("neural_policy_gain", 0.0)) >= 0.35
+        arch_tier = "verified_shield" if (shield_on and nn_active) else "unshielded"
+        return speed_tier, minimality_tier, arch_tier
+
     raise ValueError(
         f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
         "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
-        "'quadruped_climb', or 'quadruped_parkour'."
+        "'quadruped_climb', 'quadruped_parkour', or 'verified_shield'."
     )
 
 

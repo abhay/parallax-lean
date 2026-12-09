@@ -107,6 +107,13 @@ def _worker_main() -> None:
                     result = falsify_quadruped_parkour_mujoco.run_adversarial_suite(cfg)
                 else:
                     result = falsify_quadruped_parkour_mujoco.simulate_quadruped_parkour_mujoco(cfg)
+            elif track == "verified_shield":
+                import falsify_verified_shield_mujoco
+
+                if adversarial:
+                    result = falsify_verified_shield_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_verified_shield_mujoco.simulate_verified_shield_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 
