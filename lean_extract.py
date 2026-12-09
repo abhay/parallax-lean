@@ -130,6 +130,26 @@ BIPED3D_PARAM_SPECS: dict[str, str] = {
     "ankle_deadband": "float",
 }
 
+COUPLED3D_PARAM_SPECS: dict[str, str] = {
+    **BIPED3D_PARAM_SPECS,
+    "k_window": "float",
+    "compact_bank_cap": "float",
+    "s_floor": "float",
+    "use_spatial_rope": "float",
+    "k_hip_yaw": "float",
+    "kp_yaw": "float",
+    "kd_yaw": "float",
+    "tau_yaw_cap": "float",
+    "yaw_sw_align": "float",
+    "k_yaw_steer": "float",
+    "adaptive_beta_yaw": "float",
+    "v_target": "float",
+    "pitch_lean_ref": "float",
+    "ankle_pushoff": "float",
+    "k_step_lift": "float",
+    "step_clear_margin": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -338,6 +358,11 @@ def extract_biped3d_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, BIPED3D_PARAM_SPECS)
 
 
+def extract_coupled3d_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete closed-loop 3D perception + 12-DOF walking parameter `def` bindings."""
+    return _extract_params(lean_source, COUPLED3D_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -375,10 +400,12 @@ def reconcile_sim_config(
         lean_params = extract_biped_params(lean_source)
     elif normalized_track == "biped3d":
         lean_params = extract_biped3d_params(lean_source)
+    elif normalized_track == "coupled3d":
+        lean_params = extract_coupled3d_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-            "'multilink', 'biped', or 'biped3d'."
+            "'multilink', 'biped', 'biped3d', or 'coupled3d'."
         )
 
     effective_config = dict(proposed_config)

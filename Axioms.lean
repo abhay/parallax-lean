@@ -7,3 +7,4 @@ public import Axioms.Coupled
 public import Axioms.MultiLink
 public import Axioms.Biped3Link
 public import Axioms.Biped3D
+public import Axioms.Coupled3D

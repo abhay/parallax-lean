@@ -213,6 +213,78 @@ BIPED3D_PROPOSER_SYSTEM_PROMPT = (
     "`ankle_deadband`)."
 )
 
+COUPLED3D_PROPOSER_SYSTEM_PROMPT = (
+    "You are a closed-loop 3D perception-locomotion co-design researcher. "
+    "Propose a Lean 4 verified joint design coupling Verified-GCT streaming 3D perception "
+    "(`k_window`, `compact_bank_cap`, `s_floor`, `use_spatial_rope`) with a free-floating "
+    "12-DOF-leg 3D walking biped (`hip_yaw`, `hip_roll`, `hip_pitch`, `knee`, `ankle_pitch`, "
+    "`ankle_roll` x 2) traversing randomized uneven 3D step terrain along +X under yaw torque "
+    "disturbances, lateral+sagittal pushes, cross-slope camber, elevation drift `eps_z`, and "
+    "mid-walk perception/IMU blackouts. "
+    "Keep parameters strictly within physical bounds: `2.5 <= m_torso <= 6.5`, "
+    "`1.0 <= m_leg <= 3.0`, `0.080 <= hip_half_width <= 0.165`, "
+    "`0.042 <= foot_half_width <= 0.085`, `0.10 <= foot_half_length <= 0.17`, "
+    "`0.05 <= s_floor <= 2.0`, `2 <= k_window <= 64`, `16 <= compact_bank_cap <= 1024`, "
+    "`use_spatial_rope in {0.0, 1.0}`, `1.5 <= tau_yaw_cap <= 18.0`, "
+    "`0.0 <= step_clear_margin <= 0.06`, `0.20 <= v_target <= 0.90`, "
+    "`0.70 <= gait_freq <= 2.80`, `0.06 <= gait_amp <= 0.48`. "
+    "CRITICAL PHYSICS REGIME FOR FORWARD WALKING: Do NOT reuse stiff standing-in-place "
+    "Biped3D springs (`k_hip_pitch > 20`, `ankle_pitch_stiff > 35`, `gait_amp < 0.25`) — "
+    "stiff hip/ankle springs freeze the legs at `x ~ -0.1 m` and FAIL the mandatory "
+    "`mean_forward_x_m >= 1.50 m` forward-walking gate! "
+    "Working forward 3D walking over uneven terrain requires compliant stride joints "
+    "(`k_hip_pitch in [0, 3]`, `k_knee in [0, 4]`, `k_hip_roll in [0, 4]`, `k_hip_yaw in [0, 2]`, "
+    "`ankle_pitch_stiff in [10, 22]`, `ankle_pitch_damp in [2.5, 5.5]`, `c_pas in [0, 0.4]`), "
+    "brisk forward cadence (`gait_freq in [1.88, 2.15]`, `gait_amp in [0.36, 0.44]`, "
+    "`v_target in [0.54, 0.68]`, `pitch_lean_ref in [0.070, 0.092]`, "
+    "`ankle_pushoff in [5.5, 9.0]`, `swing_knee_lift in [0.50, 0.62]`, "
+    "`k_step_lift in [8.5, 11.5]`, `step_clear_margin in [0.030, 0.048]`), "
+    "wide 3D support hull (`hip_half_width in [0.13, 0.165]`, "
+    "`foot_half_width in [0.068, 0.085]`, `foot_half_length in [0.15, 0.17]`, "
+    "`m_torso in [3.8, 4.6]`), efficiency-tuned walking PD (`kp_roll in [70, 92]`, "
+    "`kd_roll in [6.5, 9.5]`, `kp_pitch in [72, 92]`, `kd_pitch in [7.0, 10.0]`, "
+    "`kp_knee in [55, 76]`, `kd_knee in [4.5, 6.2]`, `kp_yaw in [36, 48]`, "
+    "`kd_yaw in [5.0, 7.0]`, `tau_yaw_cap in [10, 15]`, `k_retract in [0.0, 0.15]`, "
+    "`k_cp_sag in [0.35, 0.58]`, `k_cp_lat in [0.22, 0.45]`, `blackout_damp in [8, 15]`, "
+    "`pitch_blackout_gain in [0.4, 1.2]`), and Verified-GCT (`s_floor = 2.0`, "
+    "`use_spatial_rope = 1.0`, `k_window in [6, 10]`, `compact_bank_cap in [80, 128]`). "
+    "HARD PASSING GATES: `passed=True` requires ALL FIVE: `survival_rate >= 0.80`, "
+    "`mean_forward_x_m >= 1.50`, `median_peak_yaw_deg <= 30.0`, `mean_cot < 2.20`, and "
+    "`max_torque_ratio <= 1.0`. Watch `mean_cot` carefully: `kp_knee/kp_pitch/kp_roll > 95`, "
+    "high `k_retract > 0.3`, or stiff passive hip springs push `mean_cot > 2.20` and FAIL; "
+    "keeping `kp_knee ~ 60-72`, `kp_pitch ~ 78-88`, `kp_roll ~ 78-88`, `k_retract ~ 0.0-0.1`, "
+    "and low passive stiffness hits `100%` survival AND `mean_cot ~ 1.3-1.85` (passing into "
+    "`fast:robust3d:verified` when `mean_forward_x_m >= 1.85` and `mean_cot < 1.65`)! "
+    "Declare concrete Lean parameter `def`s matching the simulator schema so the Lean proof "
+    "is the authoritative source of truth reconciled into MuJoCo simulation. "
+    "Prove closed-loop 3D guarantees using `Axioms.Coupled3D` (and `Axioms.Biped3D` / "
+    "`GCTAxioms`): floored-scale elevation error bound (`floored_scale_elevation_error_bound`), "
+    "toe-stub prevention clearance (`step_clearance_prevents_toe_stub`), 3-axis roll+pitch+yaw "
+    "adaptive drift-torque cap (`adaptive_3d_roll_pitch_yaw_torque_cap`), 3-axis blackout "
+    "dissipation (`passive_3axis_blackout_dissipates`), yaw friction-cone safety "
+    "(`yaw_friction_torque_cone_safe`), constant-memory perception latency "
+    "(`ring_bank_bounded_perception_latency`), and forward progress lower bound "
+    "(`forward_stride_progress_lower_bound`). "
+    "Optimize for >= 95% survival (100% ideal), forward distance (`mean_forward_x_m >= 1.95 m`), "
+    "tight heading (`median_peak_yaw_deg <= 18 deg`), minimal toe-stubs, and low CoT. "
+    "Do NOT write a `module` header (use `import Axioms.Coupled3D`). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete Coupled3DCandidate.lean importing Axioms.Coupled3D with zero sorry "
+    "or custom axioms), "
+    "and 'sim_config' (dict with keys: 'k_window', 'compact_bank_cap', 's_floor', "
+    "'use_spatial_rope', 'm_torso', 'm_leg', 'l_leg', 'l_torso', 'hip_half_width', "
+    "'foot_half_width', 'foot_half_length', 'i_roll', 'i_pitch', 'i_yaw', 'k_hip_yaw', "
+    "'k_hip_roll', 'k_hip_pitch', 'k_knee', 'k_bi', 'c_pas', 'ankle_pitch_stiff', "
+    "'ankle_pitch_damp', 'ankle_roll_stiff', 'ankle_roll_damp', 'kp_yaw', 'kd_yaw', "
+    "'tau_yaw_cap', 'yaw_sw_align', 'k_yaw_steer', 'kp_roll', 'kd_roll', 'kp_pitch', "
+    "'kd_pitch', 'kp_knee', 'kd_knee', 'kp_ankle_pitch', 'kd_ankle_pitch', 'kp_ankle_roll', "
+    "'kd_ankle_roll', 'ankle_deadband', 'adaptive_beta_roll', 'adaptive_beta_pitch', "
+    "'adaptive_beta_yaw', 'blackout_damp', 'pitch_blackout_gain', 'v_target', 'gait_amp', "
+    "'gait_freq', 'roll_sway_amp', 'pitch_lean_ref', 'ankle_pushoff', 'swing_knee_lift', "
+    "'k_step_lift', 'step_clear_margin', 'k_cp_sag', 'k_cp_lat', 'k_retract')."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -271,6 +343,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Biped3D.lean",
         candidate_rel="Biped3DCandidate.lean",
         system_prompt=BIPED3D_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "coupled3d": TrackSpec(
+        name="coupled3d",
+        axiom_rel="Axioms/Coupled3D.lean",
+        candidate_rel="Coupled3DCandidate.lean",
+        system_prompt=COUPLED3D_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -376,6 +454,66 @@ DEFAULT_BIPED3D_FIXED_CONFIG: dict[str, float] = {
     "gait_amp": 0.075,
     "gait_freq": 1.15,
     "roll_sway_amp": 0.025,
+}
+
+DEFAULT_COUPLED3D_FIXED_CONFIG: dict[str, float] = {
+    "k_window": 8.0,
+    "compact_bank_cap": 128.0,
+    "s_floor": 1.0,
+    "use_spatial_rope": 1.0,
+    "m_torso": 4.2,
+    "m_leg": 1.7,
+    "l_leg": 0.86,
+    "l_torso": 0.36,
+    "hip_half_width": 0.10,
+    "foot_half_width": 0.056,
+    "foot_half_length": 0.132,
+    "i_roll": 0.24,
+    "i_pitch": 0.26,
+    "i_yaw": 0.14,
+    "k_hip_yaw": 0.0,
+    "k_hip_roll": 2.0,
+    "k_hip_pitch": 0.0,
+    "k_knee": 2.0,
+    "k_bi": 0.0,
+    "c_pas": 0.2,
+    "ankle_pitch_stiff": 14.0,
+    "ankle_pitch_damp": 3.5,
+    "ankle_roll_stiff": 50.0,
+    "ankle_roll_damp": 8.0,
+    "kp_yaw": 40.0,
+    "kd_yaw": 5.5,
+    "tau_yaw_cap": 12.0,
+    "yaw_sw_align": 0.0,
+    "k_yaw_steer": 0.0,
+    "kp_roll": 88.0,
+    "kd_roll": 9.0,
+    "kp_pitch": 95.0,
+    "kd_pitch": 10.0,
+    "kp_knee": 85.0,
+    "kd_knee": 7.0,
+    "kp_ankle_pitch": 28.0,
+    "kd_ankle_pitch": 3.0,
+    "kp_ankle_roll": 24.0,
+    "kd_ankle_roll": 3.0,
+    "ankle_deadband": 0.0,
+    "adaptive_beta_roll": 2.2,
+    "adaptive_beta_pitch": 2.2,
+    "adaptive_beta_yaw": 2.0,
+    "blackout_damp": 6.5,
+    "pitch_blackout_gain": 0.5,
+    "v_target": 0.55,
+    "gait_amp": 0.40,
+    "gait_freq": 2.0,
+    "roll_sway_amp": 0.032,
+    "pitch_lean_ref": 0.075,
+    "ankle_pushoff": 6.0,
+    "swing_knee_lift": 0.50,
+    "k_step_lift": 8.0,
+    "step_clear_margin": 0.020,
+    "k_cp_sag": 0.55,
+    "k_cp_lat": 0.36,
+    "k_retract": 0.0,
 }
 
 
@@ -576,6 +714,20 @@ def build_exploration_directive(
                 "lateral+sagittal pushes, cross-slope camber, and IMU blackouts with "
                 "100% survival, minimal net foot slip, roll <= 6 deg, Poincaré <= 1.05, "
                 "and CoT < 0.009."
+            )
+        elif track == "coupled3d":
+            guidance = (
+                "Jointly co-evolve Verified-GCT streaming 3D perception (`s_floor = 2.0`, "
+                "`k_window`, `compact_bank_cap`, `use_spatial_rope = 1.0`) with 12-DOF forward "
+                "3D bipedal walking (`hip_half_width`, `foot_half_width`, `foot_half_length`, "
+                "`v_target`, `gait_amp`, `gait_freq`, `pitch_lean_ref`, `ankle_pushoff`, "
+                "`swing_knee_lift`, `k_step_lift`, `step_clear_margin`, `kp_yaw`, `kd_yaw`, "
+                "`tau_yaw_cap`, `k_cp_sag`, `k_cp_lat`, `adaptive_beta_roll/pitch/yaw`, "
+                "`blackout_damp`, `pitch_blackout_gain`) while keeping swing PD moderate "
+                "(`kp_knee ~ 58-74`, `kp_pitch ~ 76-88`, `kp_roll ~ 76-88`, `k_retract <= 0.15`, "
+                "low passive hip/knee springs) so `mean_cot < 1.65` (must be `< 2.20` to pass!) "
+                "alongside `100%` survival, `mean_forward_x_m >= 1.85 m`, "
+                "`median_peak_yaw_deg <= 18 deg`, and minimal toe-stubs."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -1080,7 +1232,7 @@ def run_local_check(
             adversarial=adversarial,
             track="biped",
         )
-    else:
+    elif track == "biped3d":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1098,6 +1250,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="biped3d",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="coupled3d",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_COUPLED3D_FIXED_CONFIG,
+            track="coupled3d",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="coupled3d",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1261,7 +1432,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--track",
         choices=sorted(TRACK_SPECS),
         default="gct",
-        help=("Discovery track: gct, codesign, coupled, multilink, biped, or biped3d"),
+        help=("Discovery track: gct, codesign, coupled, multilink, biped, biped3d, or coupled3d"),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
     parser.add_argument(
