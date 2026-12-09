@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "parallax-lean"
 version = "0.1.0"
@@ -9,6 +13,23 @@ dependencies = [
     "mujoco>=4.1.0",
     "openai>=1.60.0",
 ]
+
+[tool.setuptools]
+py-modules = [
+    "archive",
+    "gct_verified_jax",
+    "jax_worker",
+    "lean_extract",
+    "lean_worker",
+    "lingbot_verified_patch",
+    "orchestrator",
+    "promote",
+    "verify",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["scripts*"]
 
 [dependency-groups]
 dev = [
