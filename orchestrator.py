@@ -154,6 +154,65 @@ BIPED_PROPOSER_SYSTEM_PROMPT = (
     "'gait_amp', 'gait_freq')."
 )
 
+BIPED3D_PROPOSER_SYSTEM_PROMPT = (
+    "You are an autonomous 3D bipedal robotics co-design scientist. "
+    "Jointly evolve a 6-DOF free-floating 3D biped's physical morphology "
+    "(`m_torso`, `m_leg`, `l_leg`, `l_torso`, `hip_half_width`, `foot_half_width`, "
+    "`foot_half_length`, `i_roll`, `i_pitch`, `i_yaw`), "
+    "passive 3D hip-roll/hip-pitch/knee/biarticular and 2-axis ankle compliance "
+    "(`k_hip_roll`, `k_hip_pitch`, `k_knee`, `k_bi`, `c_pas`, "
+    "`ankle_pitch_stiff`, `ankle_pitch_damp`, `ankle_roll_stiff`, `ankle_roll_damp`), "
+    "3D stepping cadence (`gait_amp`, `gait_freq`, `roll_sway_amp`, `swing_knee_lift`, "
+    "`k_retract`), "
+    "3D LIPM capture-point velocity feedback (`k_cp_sag`, `k_cp_lat`), "
+    "drift-free active 2-axis ankle capture-point strategy (`kp_ankle_pitch`, `kd_ankle_pitch`, "
+    "`kp_ankle_roll`, `kd_ankle_roll`, `ankle_deadband`), "
+    "and coupled 3D perception-aware adaptive PD schedule + passive blackout damping "
+    "(`kp_roll`, `kd_roll`, `kp_pitch`, `kd_pitch`, `kp_knee`, `kd_knee`, "
+    "`adaptive_beta_roll`, `adaptive_beta_pitch`, `blackout_damp`, `pitch_blackout_gain`) "
+    "evaluated inside real "
+    "MuJoCo 4.1 3D free-joint physics under randomized lateral+sagittal torso pushes, "
+    "cross-slope camber, friction, payload mass, coupled roll+pitch pose drift, and mid-walk "
+    "perception/IMU blackouts. "
+    "Respect the strict physical feasibility bounds: "
+    "`2.2 <= m_torso <= 6.0`, `1.0 <= m_leg <= 3.0`, `0.075 <= hip_half_width <= 0.165`, "
+    "`0.040 <= foot_half_width <= 0.085`, `0.10 <= foot_half_length <= 0.17`, "
+    "`15.0 <= ankle_pitch_stiff <= 240.0`, `10.0 <= ankle_roll_stiff <= 180.0`, "
+    "`0.0 <= k_cp_sag <= 0.85`, `0.0 <= k_cp_lat <= 0.85`, "
+    "`0.03 <= swing_knee_lift <= 0.35`, `0.0 <= pitch_blackout_gain <= 2.0` "
+    "(candidates outside these bounds are rejected by the falsifier). "
+    "Declare concrete Lean parameter `def`s matching the simulator schema so the Lean proof "
+    "is the authoritative source of truth reconciled into MuJoCo simulation. "
+    "Prove 3D mechanical and safety guarantees using `Axioms.Biped3D` and `Axioms.Coupled`: "
+    "3D kinetic energy positivity (`kineticEnergy3D_nonneg`), lateral ZMP support margin "
+    "(`zmp_3d_lateral_inside_support`), coupled roll+pitch uniform drift-torque cap "
+    "(`adaptive_3d_roll_pitch_torque_cap`), passive blackout dissipation "
+    "(`passive_3d_blackout_dissipates`), LIPM capture-point containment "
+    "(`capture_point_within_support`), 3D Coulomb non-slip cone "
+    "(`coulomb_3d_friction_cone_safe`), active ankle-strategy ZMP bound "
+    "(`ankle_strategy_zmp_safe`), swing ground-speed zero-slip matching "
+    "(`touchdown_velocity_zero_slip` / `touchdown_velocity_error_bound`), "
+    "and 3D coupled Poincaré contraction "
+    "(`poincare_3d_coupled_contraction`). "
+    "Optimize for 100% survival (especially arresting simultaneous sagittal push + blackout "
+    "pitch spikes), minimal net foot slip (`mean_slip_per_ep`), low CoT, and strict 3D "
+    "Poincaré contraction. "
+    "Do NOT write a `module` header (use `import Axioms.Biped3D` / `import Axioms.Coupled`). "
+    "Output strict JSON with keys: "
+    "'hypothesis' (str), "
+    "'lean_code' (complete Biped3DCandidate.lean importing Axioms.Biped3D and Axioms.Coupled "
+    "with zero sorry or custom axioms), "
+    "and 'sim_config' (dict with keys: 'm_torso', 'm_leg', 'l_leg', 'l_torso', "
+    "'hip_half_width', 'foot_half_width', 'foot_half_length', 'i_roll', 'i_pitch', 'i_yaw', "
+    "'k_hip_roll', 'k_hip_pitch', 'k_knee', 'k_bi', 'c_pas', 'ankle_pitch_stiff', "
+    "'ankle_pitch_damp', 'ankle_roll_stiff', 'ankle_roll_damp', 'kp_roll', 'kd_roll', "
+    "'kp_pitch', 'kd_pitch', 'kp_knee', 'kd_knee', 'adaptive_beta_roll', "
+    "'adaptive_beta_pitch', 'blackout_damp', 'pitch_blackout_gain', 'gait_amp', "
+    "'gait_freq', 'roll_sway_amp', 'swing_knee_lift', 'k_cp_sag', 'k_cp_lat', "
+    "`kp_ankle_pitch`, `kd_ankle_pitch`, `kp_ankle_roll`, `kd_ankle_roll`, `k_retract`, "
+    "`ankle_deadband`)."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -206,6 +265,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Biped3Link.lean",
         candidate_rel="BipedCandidate.lean",
         system_prompt=BIPED_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "biped3d": TrackSpec(
+        name="biped3d",
+        axiom_rel="Axioms/Biped3D.lean",
+        candidate_rel="Biped3DCandidate.lean",
+        system_prompt=BIPED3D_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -277,6 +342,40 @@ DEFAULT_BIPED_FIXED_CONFIG: dict[str, float] = {
     "adaptive_beta": 8.0,
     "gait_amp": 0.08,
     "gait_freq": 1.2,
+}
+
+DEFAULT_BIPED3D_FIXED_CONFIG: dict[str, float] = {
+    "m_torso": 3.6,
+    "m_leg": 1.7,
+    "l_leg": 0.86,
+    "l_torso": 0.36,
+    "hip_half_width": 0.115,
+    "foot_half_width": 0.062,
+    "foot_half_length": 0.135,
+    "i_roll": 0.24,
+    "i_pitch": 0.26,
+    "i_yaw": 0.14,
+    "k_hip_roll": 65.0,
+    "k_hip_pitch": 95.0,
+    "k_knee": 55.0,
+    "k_bi": 14.0,
+    "c_pas": 10.0,
+    "ankle_pitch_stiff": 85.0,
+    "ankle_pitch_damp": 13.0,
+    "ankle_roll_stiff": 55.0,
+    "ankle_roll_damp": 9.5,
+    "kp_roll": 42.0,
+    "kd_roll": 5.5,
+    "kp_pitch": 36.0,
+    "kd_pitch": 4.5,
+    "kp_knee": 24.0,
+    "kd_knee": 3.0,
+    "adaptive_beta_roll": 5.0,
+    "adaptive_beta_pitch": 5.0,
+    "blackout_damp": 6.0,
+    "gait_amp": 0.075,
+    "gait_freq": 1.15,
+    "roll_sway_amp": 0.025,
 }
 
 
@@ -463,6 +562,20 @@ def build_exploration_directive(
                 "`k_hip`, `k_knee`, `k_bi`, `c_pas`), gait cadence (`gait_amp`, `gait_freq`), "
                 "and adaptive gain scheduling (`kp_hip`, `kp_knee`, `adaptive_beta`) to reach "
                 ">= 95% survival, Poincaré ratio <= 1.05, and ultra-low CoT (< 0.006)."
+            )
+        elif track == "biped3d":
+            guidance = (
+                "Jointly evolve 3D stance/foot geometry (`hip_half_width`, `foot_half_width`, "
+                "`foot_half_length`, `m_torso`, `m_leg`), 3D passive roll/pitch/biarticular "
+                "tendons and 2-axis ankles (`k_hip_roll`, `k_hip_pitch`, `k_knee`, `k_bi`, "
+                "`c_pas`, `ankle_pitch_stiff`, `ankle_roll_stiff`, `ankle_roll_damp`), "
+                "coupled roll+pitch adaptive schedules (`adaptive_beta_roll`, "
+                "`adaptive_beta_pitch`), `blackout_damp`, `pitch_blackout_gain`, "
+                "3D LIPM capture-point gains (`k_cp_sag`, `k_cp_lat`), and 3D stepping "
+                "(`gait_amp`, `gait_freq`, `roll_sway_amp`, `swing_knee_lift`) to survive "
+                "lateral+sagittal pushes, cross-slope camber, and IMU blackouts with "
+                "100% survival, minimal net foot slip, roll <= 6 deg, Poincaré <= 1.05, "
+                "and CoT < 0.009."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -948,7 +1061,7 @@ def run_local_check(
             adversarial=adversarial,
             track="multilink",
         )
-    else:
+    elif track == "biped":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -966,6 +1079,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="biped",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="biped3d",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_BIPED3D_FIXED_CONFIG,
+            track="biped3d",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="biped3d",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1123,16 +1255,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--provider",
         choices=sorted(PROVIDERS),
         default=DEFAULT_PROVIDER,
-        help="Provider name defined in providers.py (marin or inference)",
+        help="Provider name defined in providers.py (marin)",
     )
     parser.add_argument(
         "--track",
         choices=sorted(TRACK_SPECS),
         default="gct",
-        help=(
-            "Discovery track: gct (3D vision audit), codesign (morphology/control), "
-            "or coupled (perception-to-control)"
-        ),
+        help=("Discovery track: gct, codesign, coupled, multilink, biped, or biped3d"),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")
     parser.add_argument(

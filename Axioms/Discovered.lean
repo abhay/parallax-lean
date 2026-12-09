@@ -5,6 +5,7 @@ public import Axioms.CoDesign
 public import Axioms.Coupled
 public import Axioms.MultiLink
 public import Axioms.Biped3Link
+public import Axioms.Biped3D
 
 /-!
 # Discovered Macro-Axioms
@@ -772,5 +773,438 @@ theorem knee_adaptive_drift_bound (eps : ℝ) (h_eps : 0 ≤ eps) :
 end BipedCandidate
 
 end Discovered.BipedUltraContractingAdaptive
+
+end
+
+@[expose] public section
+
+-- Promoted from niche biped3d:ultra:robust3d:adaptive (step 387, score=147.8): EXPLORE basin-jump into the unoccupied biped3d:ultra:robust3d:fixed niche with a feasible wide-stance free-floating 3D biped. The candidate saturates the allowed lateral support geometry (hip_half_width=0.165, foot_half_width=0.085) and uses a longer 0.16 m foot half-length for sagittal support, while retaining a low-CoT 2.6 kg torso and 1.45 kg legs. Passive hip-roll/hip-pitch/knee/biarticular and independently damped 2-axis ankle compliance provide lateral and sagittal shock absorption. Coupled perception-aware roll/pitch PD schedules use beta_roll=8.5 and beta_pitch=7.5, with 18.0 passive blackout damping. Gait amplitude/cadence/roll sway are moderated to 0.066, 1.08 Hz, and 0.02. The falsifiable MuJoCo prediction is >=93% survival under randomized lateral+sagittal torso pushes, cross-slope camber, friction variation, payload shifts, coupled roll+pitch pose drift, and mid-walk IMU blackouts, with roll <=6 deg, coupled 3D Poincare ratio <=1.05, CoT <0.009, and no torque-speed saturation. Lean declares the exact simulator-schema constants and composes kernel-checked Biped3D/Coupled guarantees: 3D kinetic-energy positivity, lateral ZMP support margin, uniform coupled roll+pitch adaptive drift-torque cap, passive 3D blackout dissipation, and coupled 3D Poincare contraction.
+namespace Discovered.Biped3dUltraRobust3dAdaptive
+
+open Biped3D
+
+/-- Exact simulator-schema morphology and inertia constants. -/
+def m_torso : ℝ := 2.6
+def m_leg : ℝ := 1.45
+def l_leg : ℝ := 0.86
+def l_torso : ℝ := 0.34
+def hip_half_width : ℝ := 0.165
+def foot_half_width : ℝ := 0.085
+def foot_half_length : ℝ := 0.16
+def i_roll : ℝ := 0.24
+def i_pitch : ℝ := 0.23
+def i_yaw : ℝ := 0.16
+
+/-- Passive 3D joint/tendon/ankle stiffness and damping. -/
+def k_hip_roll : ℝ := 100.0
+def k_hip_pitch : ℝ := 116.0
+def k_knee : ℝ := 66.0
+def k_bi : ℝ := 21.0
+def c_pas : ℝ := 15.5
+def ankle_pitch_stiff : ℝ := 110.0
+def ankle_pitch_damp : ℝ := 20.0
+def ankle_roll_stiff : ℝ := 75.0
+def ankle_roll_damp : ℝ := 18.0
+
+/-- Perception-aware coupled PD schedule and blackout damping. -/
+def kp_roll : ℝ := 36.0
+def kd_roll : ℝ := 4.8
+def kp_pitch : ℝ := 33.0
+def kd_pitch : ℝ := 4.2
+def kp_knee : ℝ := 22.0
+def kd_knee : ℝ := 2.9
+def adaptive_beta_roll : ℝ := 8.5
+def adaptive_beta_pitch : ℝ := 7.5
+def blackout_damp : ℝ := 18.0
+
+/-- Cyclic 3D stepping parameters. -/
+def gait_amp : ℝ := 0.066
+def gait_freq : ℝ := 1.08
+def roll_sway_amp : ℝ := 0.02
+
+def candidate : Biped3D.Biped3DModel where
+  m_torso := m_torso
+  m_leg := m_leg
+  l_leg := l_leg
+  l_torso := l_torso
+  hip_half_width := hip_half_width
+  foot_half_width := foot_half_width
+  foot_half_length := foot_half_length
+  i_roll := i_roll
+  i_pitch := i_pitch
+  i_yaw := i_yaw
+  h_mt := by norm_num [m_torso]
+  h_ml := by norm_num [m_leg]
+  h_ll := by norm_num [l_leg]
+  h_lt := by norm_num [l_torso]
+  h_hw := by norm_num [hip_half_width]
+  h_fw := by norm_num [foot_half_width]
+  h_fl := by norm_num [foot_half_length]
+  h_ir := by norm_num [i_roll]
+  h_ip := by norm_num [i_pitch]
+  h_iy := by norm_num [i_yaw]
+
+theorem kineticEnergy3D_nonneg
+    (vx vy vz wx wy wz dq_roll dq_pitch : ℝ) :
+    0 ≤ Biped3D.kineticEnergy3D candidate vx vy vz wx wy wz dq_roll dq_pitch := by
+  exact Biped3D.kineticEnergy3D_nonneg candidate vx vy vz wx wy wz dq_roll dq_pitch
+
+theorem zmp_3d_lateral_inside_support (y_zmp : ℝ)
+    (h_in : |y_zmp| ≤ Biped3D.lateralSupportHalfWidth candidate) :
+    0 ≤ Biped3D.lateralZMPMargin candidate y_zmp := by
+  exact Biped3D.zmp_3d_lateral_inside_support candidate y_zmp h_in
+
+theorem adaptive_3d_roll_pitch_torque_cap
+    (eps_roll eps_pitch : ℝ) (h_er : 0 ≤ eps_roll) (h_ep : 0 ≤ eps_pitch) :
+    Coupled.adaptiveGain kp_roll adaptive_beta_roll eps_roll * eps_roll +
+      Coupled.adaptiveGain kp_pitch adaptive_beta_pitch eps_pitch * eps_pitch <
+      kp_roll / adaptive_beta_roll + kp_pitch / adaptive_beta_pitch := by
+  exact Biped3D.adaptive_3d_roll_pitch_torque_cap
+    kp_roll adaptive_beta_roll eps_roll kp_pitch adaptive_beta_pitch eps_pitch
+    (by norm_num [kp_roll]) (by norm_num [adaptive_beta_roll]) h_er
+    (by norm_num [kp_pitch]) (by norm_num [adaptive_beta_pitch]) h_ep
+
+theorem passive_3d_blackout_dissipates (dq_roll dq_pitch : ℝ) :
+    (-blackout_damp * dq_roll) * dq_roll +
+      (-blackout_damp * dq_pitch) * dq_pitch ≤ 0 := by
+  exact Biped3D.passive_3d_blackout_dissipates
+    blackout_damp blackout_damp dq_roll dq_pitch
+    (by norm_num [blackout_damp]) (by norm_num [blackout_damp])
+
+theorem poincare_3d_coupled_contraction
+    (V_sag V_lat V_pre : ℕ → ℝ) (alpha gamma : ℝ)
+    (h_alpha : 0 ≤ alpha) (h_gamma : 0 ≤ gamma)
+    (h_stance : ∀ k : ℕ, V_pre k ≤ alpha * (V_sag k + V_lat k))
+    (h_impact : ∀ k : ℕ, V_sag (k + 1) + V_lat (k + 1) ≤ gamma * V_pre k) :
+    ∀ k : ℕ, V_sag k + V_lat k ≤ (alpha * gamma) ^ k * (V_sag 0 + V_lat 0) := by
+  exact Biped3D.poincare_3d_coupled_contraction
+    V_sag V_lat V_pre alpha gamma h_alpha h_gamma h_stance h_impact
+
+end Discovered.Biped3dUltraRobust3dAdaptive
+
+end
+
+@[expose] public section
+
+-- Promoted from niche biped3d:ultra:robust3d:adaptive (step 422, score=131): EXPLORE a conservative basin jump into biped3d:ultra:stable:fixed by returning to the proven high-survival wide-stance 3D morphology and removing the recently destabilizing capture-point and pitch-blackout-gain terms. The candidate saturates the legal lateral support hull (hip_half_width=0.165, foot_half_width=0.085), keeps a 0.16 m foot half-length, and uses the archived low-CoT 2.60 kg torso / 1.45 kg leg / 0.86 m leg morphology. Passive hip-roll/hip-pitch/knee/biarticular storage and independently damped 2-axis ankles are retained exactly near the strongest archived settings. Coupled perception-aware roll/pitch schedules use beta_roll=8.5 and beta_pitch=7.5, with blackout_damp=18.0 and pitch_blackout_gain=0.0 to avoid injecting extra pitch authority during IMU loss. 3D LIPM capture-point feedback is disabled conservatively at k_cp_sag=0.0 and k_cp_lat=0.0, and swing clearance is set to the minimum legal 0.03 m. Gait excitation is moderated at amp=0.066, freq=1.08 Hz, and roll sway=0.02. The falsifiable MuJoCo prediction is preservation or improvement of the archived ~96.9% recovery and low slip/CoT behavior, with 100% survival targeted under randomized lateral+sagittal torso pushes, cross-slope camber, friction variation, payload shifts, coupled roll+pitch pose drift, and mid-walk perception/IMU blackouts; median peak roll <=6 deg, coupled 3D Poincare ratio <=1.05, CoT <0.009, minimal net foot slip, and no torque-speed saturation. Lean declares every simulator-schema constant exactly and composes kernel-checked Biped3D/Coupled guarantees: kineticEnergy3D_nonneg, zmp_3d_lateral_inside_support, adaptive_3d_roll_pitch_torque_cap, passive_3d_blackout_dissipates, capture_point_within_support, coulomb_3d_friction_cone_safe, and poincare_3d_coupled_contraction. Rollout survival and contact feasibility remain MuJoCo/JAX falsification targets.
+namespace Discovered.Biped3dUltraCaptureAdaptive
+
+open Biped3D
+
+namespace Biped3DCandidate
+
+/-- Exact simulator-schema morphology and inertia constants. -/
+def m_torso : ℝ := 2.6
+def m_leg : ℝ := 1.45
+def l_leg : ℝ := 0.86
+def l_torso : ℝ := 0.34
+def hip_half_width : ℝ := 0.165
+def foot_half_width : ℝ := 0.085
+def foot_half_length : ℝ := 0.16
+def i_roll : ℝ := 0.24
+def i_pitch : ℝ := 0.23
+def i_yaw : ℝ := 0.16
+
+/-- Passive 3D joint/tendon/ankle stiffness and damping. -/
+def k_hip_roll : ℝ := 100.0
+def k_hip_pitch : ℝ := 116.0
+def k_knee : ℝ := 66.0
+def k_bi : ℝ := 21.0
+def c_pas : ℝ := 15.5
+def ankle_pitch_stiff : ℝ := 110.0
+def ankle_pitch_damp : ℝ := 20.0
+def ankle_roll_stiff : ℝ := 75.0
+def ankle_roll_damp : ℝ := 18.0
+
+/-- Perception-aware coupled PD schedule and blackout damping. -/
+def kp_roll : ℝ := 36.0
+def kd_roll : ℝ := 4.8
+def kp_pitch : ℝ := 33.0
+def kd_pitch : ℝ := 4.2
+def kp_knee : ℝ := 22.0
+def kd_knee : ℝ := 2.9
+def adaptive_beta_roll : ℝ := 8.5
+def adaptive_beta_pitch : ℝ := 7.5
+def blackout_damp : ℝ := 18.0
+def pitch_blackout_gain : ℝ := 0.0
+
+/-- Cyclic 3D stepping and LIPM capture-point parameters. -/
+def gait_amp : ℝ := 0.066
+def gait_freq : ℝ := 1.08
+def roll_sway_amp : ℝ := 0.02
+def swing_knee_lift : ℝ := 0.03
+def k_cp_sag : ℝ := 0.0
+def k_cp_lat : ℝ := 0.0
+
+def candidate : Biped3D.Biped3DModel where
+  m_torso := m_torso
+  m_leg := m_leg
+  l_leg := l_leg
+  l_torso := l_torso
+  hip_half_width := hip_half_width
+  foot_half_width := foot_half_width
+  foot_half_length := foot_half_length
+  i_roll := i_roll
+  i_pitch := i_pitch
+  i_yaw := i_yaw
+  h_mt := by norm_num [m_torso]
+  h_ml := by norm_num [m_leg]
+  h_ll := by norm_num [l_leg]
+  h_lt := by norm_num [l_torso]
+  h_hw := by norm_num [hip_half_width]
+  h_fw := by norm_num [foot_half_width]
+  h_fl := by norm_num [foot_half_length]
+  h_ir := by norm_num [i_roll]
+  h_ip := by norm_num [i_pitch]
+  h_iy := by norm_num [i_yaw]
+
+theorem kineticEnergy3D_nonneg
+    (vx vy vz wx wy wz dq_roll dq_pitch : ℝ) :
+    0 ≤ Biped3D.kineticEnergy3D candidate vx vy vz wx wy wz dq_roll dq_pitch := by
+  exact Biped3D.kineticEnergy3D_nonneg candidate vx vy vz wx wy wz dq_roll dq_pitch
+
+theorem zmp_3d_lateral_inside_support (y_zmp : ℝ)
+    (h_in : |y_zmp| ≤ Biped3D.lateralSupportHalfWidth candidate) :
+    0 ≤ Biped3D.lateralZMPMargin candidate y_zmp := by
+  exact Biped3D.zmp_3d_lateral_inside_support candidate y_zmp h_in
+
+theorem adaptive_3d_roll_pitch_torque_cap
+    (eps_roll eps_pitch : ℝ) (h_er : 0 ≤ eps_roll) (h_ep : 0 ≤ eps_pitch) :
+    Coupled.adaptiveGain kp_roll adaptive_beta_roll eps_roll * eps_roll +
+      Coupled.adaptiveGain kp_pitch adaptive_beta_pitch eps_pitch * eps_pitch <
+      kp_roll / adaptive_beta_roll + kp_pitch / adaptive_beta_pitch := by
+  exact Biped3D.adaptive_3d_roll_pitch_torque_cap
+    kp_roll adaptive_beta_roll eps_roll kp_pitch adaptive_beta_pitch eps_pitch
+    (by norm_num [kp_roll]) (by norm_num [adaptive_beta_roll]) h_er
+    (by norm_num [kp_pitch]) (by norm_num [adaptive_beta_pitch]) h_ep
+
+theorem passive_3d_blackout_dissipates (dq_roll dq_pitch : ℝ) :
+    (-blackout_damp * dq_roll) * dq_roll +
+      (-blackout_damp * dq_pitch) * dq_pitch ≤ 0 := by
+  exact Biped3D.passive_3d_blackout_dissipates
+    blackout_damp blackout_damp dq_roll dq_pitch
+    (by norm_num [blackout_damp]) (by norm_num [blackout_damp])
+
+theorem capture_point_within_support
+    (p_com v_com k_cp half_support : ℝ)
+    (h_k : 0 ≤ k_cp)
+    (h_bound : |p_com| + k_cp * |v_com| ≤ half_support) :
+    |Biped3D.capturePoint p_com v_com k_cp| ≤ half_support := by
+  exact Biped3D.capture_point_within_support p_com v_com k_cp half_support h_k h_bound
+
+theorem coulomb_3d_friction_cone_safe
+    (fx fy fn mu : ℝ)
+    (h_mu : 0 ≤ mu) (h_fn : 0 ≤ fn)
+    (h_l1 : |fx| + |fy| ≤ mu * fn) :
+    fx ^ 2 + fy ^ 2 ≤ (mu * fn) ^ 2 := by
+  exact Biped3D.coulomb_3d_friction_cone_safe fx fy fn mu h_mu h_fn h_l1
+
+theorem poincare_3d_coupled_contraction
+    (V_sag V_lat V_pre : ℕ → ℝ) (alpha gamma : ℝ)
+    (h_alpha : 0 ≤ alpha) (h_gamma : 0 ≤ gamma)
+    (h_stance : ∀ k : ℕ, V_pre k ≤ alpha * (V_sag k + V_lat k))
+    (h_impact : ∀ k : ℕ, V_sag (k + 1) + V_lat (k + 1) ≤ gamma * V_pre k) :
+    ∀ k : ℕ, V_sag k + V_lat k ≤ (alpha * gamma) ^ k * (V_sag 0 + V_lat 0) := by
+  exact Biped3D.poincare_3d_coupled_contraction
+    V_sag V_lat V_pre alpha gamma h_alpha h_gamma h_stance h_impact
+
+end Biped3DCandidate
+
+end Discovered.Biped3dUltraCaptureAdaptive
+
+end
+
+@[expose] public section
+
+-- Promoted from niche biped3d:ultra:stable:adaptive (step 533, score=198.7): EXPLORE a conservative low-excitation variant of the verified 100%-survival deadbanded two-axis ankle elite, aimed at efficient robust3d behavior with a fixed emergency ankle law and adaptive drift-aware posture scheduling. Preserve the maximal legal support hull (hip_half_width=0.165, foot_half_width=0.085, foot_half_length=0.17), the efficient 2.60/1.45 kg morphology, strong passive hip/knee/biarticular storage, damped two-axis ankles, adaptive_beta_roll=8.5 and adaptive_beta_pitch=7.5, blackout_damp=20, and the proven ankle strategy kp/kd=(25,3) pitch and (10,1) roll behind a 0.18 deadband. Reduce only periodic excitation to gait_amp=0.062, gait_freq=1.05 Hz, and roll_sway_amp=0.016, while retaining k_retract=0.6, minimum knee lift, zero capture-point feedback, and zero pitch-blackout injection. The falsifiable prediction is that lower periodic excitation preserves the elite's push/blackout survival while reducing slip and CoT and bringing the coupled Poincare ratio from 1.0708 toward at most 1.05. The Lean artifact is the exact parameter source and proves only the stated conditional mechanical/safety certificates; nonlinear MuJoCo survival, slip, CoT, and contraction remain falsification targets rather than unconditional Lean claims.
+namespace Discovered.Biped3dPerfectDeadbandAdaptive
+
+/-- Exact simulator morphology and inertia parameters. -/
+def m_torso : ℝ := 2.6
+def m_leg : ℝ := 1.45
+def l_leg : ℝ := 0.86
+def l_torso : ℝ := 0.34
+def hip_half_width : ℝ := 0.165
+def foot_half_width : ℝ := 0.085
+def foot_half_length : ℝ := 0.17
+def i_roll : ℝ := 0.24
+def i_pitch : ℝ := 0.23
+def i_yaw : ℝ := 0.16
+
+/-- Passive joint, tendon, and two-axis ankle parameters. -/
+def k_hip_roll : ℝ := 100.0
+def k_hip_pitch : ℝ := 116.0
+def k_knee : ℝ := 66.0
+def k_bi : ℝ := 21.0
+def c_pas : ℝ := 15.5
+def ankle_pitch_stiff : ℝ := 112.0
+def ankle_pitch_damp : ℝ := 22.0
+def ankle_roll_stiff : ℝ := 78.0
+def ankle_roll_damp : ℝ := 20.0
+
+/-- Coupled perception-aware PD schedule and passive blackout damping. -/
+def kp_roll : ℝ := 36.0
+def kd_roll : ℝ := 4.8
+def kp_pitch : ℝ := 34.0
+def kd_pitch : ℝ := 4.4
+def kp_knee : ℝ := 22.0
+def kd_knee : ℝ := 2.9
+def adaptive_beta_roll : ℝ := 8.5
+def adaptive_beta_pitch : ℝ := 7.5
+def blackout_damp : ℝ := 20.0
+def pitch_blackout_gain : ℝ := 0.0
+
+/-- Low-excitation 3D stepping and capture-point parameters. -/
+def gait_amp : ℝ := 0.062
+def gait_freq : ℝ := 1.05
+def roll_sway_amp : ℝ := 0.016
+def swing_knee_lift : ℝ := 0.03
+def k_cp_sag : ℝ := 0.0
+def k_cp_lat : ℝ := 0.0
+
+/-- Deadbanded drift-free active ankle strategy and swing retraction. -/
+def kp_ankle_pitch : ℝ := 25.0
+def kd_ankle_pitch : ℝ := 3.0
+def kp_ankle_roll : ℝ := 10.0
+def kd_ankle_roll : ℝ := 1.0
+def k_retract : ℝ := 0.6
+def ankle_deadband : ℝ := 0.18
+
+/-- The simulator morphology, with positivity witnesses checked by Lean. -/
+def candidate : Biped3D.Biped3DModel where
+  m_torso := m_torso
+  m_leg := m_leg
+  l_leg := l_leg
+  l_torso := l_torso
+  hip_half_width := hip_half_width
+  foot_half_width := foot_half_width
+  foot_half_length := foot_half_length
+  i_roll := i_roll
+  i_pitch := i_pitch
+  i_yaw := i_yaw
+  h_mt := by norm_num [m_torso]
+  h_ml := by norm_num [m_leg]
+  h_ll := by norm_num [l_leg]
+  h_lt := by norm_num [l_torso]
+  h_hw := by norm_num [hip_half_width]
+  h_fw := by norm_num [foot_half_width]
+  h_fl := by norm_num [foot_half_length]
+  h_ir := by norm_num [i_roll]
+  h_ip := by norm_num [i_pitch]
+  h_iy := by norm_num [i_yaw]
+
+/-- Every stipulated strict physical-feasibility interval is satisfied. -/
+theorem simulator_feasibility_bounds :
+    (2.2 ≤ m_torso ∧ m_torso ≤ 6.0) ∧
+    (1.0 ≤ m_leg ∧ m_leg ≤ 3.0) ∧
+    (0.075 ≤ hip_half_width ∧ hip_half_width ≤ 0.165) ∧
+    (0.040 ≤ foot_half_width ∧ foot_half_width ≤ 0.085) ∧
+    (0.10 ≤ foot_half_length ∧ foot_half_length ≤ 0.17) ∧
+    (15.0 ≤ ankle_pitch_stiff ∧ ankle_pitch_stiff ≤ 240.0) ∧
+    (10.0 ≤ ankle_roll_stiff ∧ ankle_roll_stiff ≤ 180.0) ∧
+    (0.0 ≤ k_cp_sag ∧ k_cp_sag ≤ 0.85) ∧
+    (0.0 ≤ k_cp_lat ∧ k_cp_lat ≤ 0.85) ∧
+    (0.03 ≤ swing_knee_lift ∧ swing_knee_lift ≤ 0.35) ∧
+    (0.0 ≤ pitch_blackout_gain ∧ pitch_blackout_gain ≤ 2.0) := by
+  norm_num [m_torso, m_leg, hip_half_width, foot_half_width,
+    foot_half_length, ankle_pitch_stiff, ankle_roll_stiff,
+    k_cp_sag, k_cp_lat, swing_knee_lift, pitch_blackout_gain]
+
+/-- Positive-definite 3D kinetic energy is nonnegative for this morphology. -/
+theorem kineticEnergy3D_nonneg
+    (vx vy vz wx wy wz dq_roll dq_pitch : ℝ) :
+    0 ≤ Biped3D.kineticEnergy3D candidate vx vy vz wx wy wz dq_roll dq_pitch := by
+  exact Biped3D.kineticEnergy3D_nonneg candidate
+    vx vy vz wx wy wz dq_roll dq_pitch
+
+/-- A lateral ZMP inside the declared support hull has nonnegative margin. -/
+theorem zmp_3d_lateral_inside_support (y_zmp : ℝ)
+    (h_in : |y_zmp| ≤ Biped3D.lateralSupportHalfWidth candidate) :
+    0 ≤ Biped3D.lateralZMPMargin candidate y_zmp := by
+  exact Biped3D.zmp_3d_lateral_inside_support candidate y_zmp h_in
+
+/-- The coupled adaptive roll/pitch drift perturbation has a uniform cap. -/
+theorem adaptive_3d_roll_pitch_torque_cap
+    (eps_roll eps_pitch : ℝ) (h_er : 0 ≤ eps_roll) (h_ep : 0 ≤ eps_pitch) :
+    Coupled.adaptiveGain kp_roll adaptive_beta_roll eps_roll * eps_roll +
+      Coupled.adaptiveGain kp_pitch adaptive_beta_pitch eps_pitch * eps_pitch <
+      kp_roll / adaptive_beta_roll + kp_pitch / adaptive_beta_pitch := by
+  exact Biped3D.adaptive_3d_roll_pitch_torque_cap
+    kp_roll adaptive_beta_roll eps_roll kp_pitch adaptive_beta_pitch eps_pitch
+    (by norm_num [kp_roll]) (by norm_num [adaptive_beta_roll]) h_er
+    (by norm_num [kp_pitch]) (by norm_num [adaptive_beta_pitch]) h_ep
+
+/-- Passive roll/pitch blackout damping has nonpositive mechanical power. -/
+theorem passive_3d_blackout_dissipates (dq_roll dq_pitch : ℝ) :
+    (-blackout_damp * dq_roll) * dq_roll +
+      (-blackout_damp * dq_pitch) * dq_pitch ≤ 0 := by
+  exact Biped3D.passive_3d_blackout_dissipates
+    blackout_damp blackout_damp dq_roll dq_pitch
+    (by norm_num [blackout_damp]) (by norm_num [blackout_damp])
+
+/-- Passive blackout torque remains inside an explicitly supplied envelope. -/
+theorem blackout_passive_envelope_safe (dq tau_max : ℝ)
+    (h_bound : blackout_damp * |dq| ≤ tau_max) :
+    |-blackout_damp * dq| ≤ tau_max := by
+  exact Biped3D.blackout_passive_envelope_safe
+    blackout_damp dq tau_max (by norm_num [blackout_damp]) h_bound
+
+/-- Capture-point containment follows from the CoM/velocity support bound. -/
+theorem capture_point_within_support
+    (p_com v_com k_cp half_support : ℝ)
+    (h_k : 0 ≤ k_cp)
+    (h_bound : |p_com| + k_cp * |v_com| ≤ half_support) :
+    |Biped3D.capturePoint p_com v_com k_cp| ≤ half_support := by
+  exact Biped3D.capture_point_within_support
+    p_com v_com k_cp half_support h_k h_bound
+
+/-- The disabled capture channels are nonnegative and within their bounds. -/
+theorem capture_channels_safe : 0 ≤ k_cp_sag ∧ 0 ≤ k_cp_lat := by
+  norm_num [k_cp_sag, k_cp_lat]
+
+/-- L1 shear inside the Coulomb bound implies Euclidean cone safety. -/
+theorem coulomb_3d_friction_cone_safe
+    (fx fy fn mu : ℝ)
+    (h_mu : 0 ≤ mu) (h_fn : 0 ≤ fn)
+    (h_l1 : |fx| + |fy| ≤ mu * fn) :
+    fx ^ 2 + fy ^ 2 ≤ (mu * fn) ^ 2 := by
+  exact Biped3D.coulomb_3d_friction_cone_safe
+    fx fy fn mu h_mu h_fn h_l1
+
+/-- A sole-limited ankle torque induces a Center of Pressure inside the foot. -/
+theorem ankle_strategy_zmp_safe (tau_ankle f_z : ℝ)
+    (h_fz : 0 < f_z)
+    (h_tau : |tau_ankle| ≤ f_z * candidate.foot_half_length) :
+    |tau_ankle / f_z| ≤ candidate.foot_half_length := by
+  exact Biped3D.ankle_strategy_zmp_safe candidate tau_ankle f_z h_fz h_tau
+
+/-- Exact ground-speed matching gives zero horizontal touchdown slip speed. -/
+theorem touchdown_velocity_zero_slip (v_com : ℝ) :
+    Biped3D.touchdownSlipVelocity candidate v_com
+      (v_com / candidate.l_leg) = 0 := by
+  exact Biped3D.touchdown_velocity_zero_slip candidate v_com
+
+/-- Swing-retraction tracking error bounds touchdown slip linearly. -/
+theorem touchdown_velocity_error_bound
+    (v_com dq_swing delta : ℝ)
+    (h_err : |dq_swing - v_com / candidate.l_leg| ≤ delta) :
+    |Biped3D.touchdownSlipVelocity candidate v_com dq_swing| ≤
+      candidate.l_leg * delta := by
+  exact Biped3D.touchdown_velocity_error_bound
+    candidate v_com dq_swing delta h_err
+
+/-- Conditional sagittal/lateral stride-energy composition contracts as (αγ)^k. -/
+theorem poincare_3d_coupled_contraction
+    (V_sag V_lat V_pre : ℕ → ℝ) (alpha gamma : ℝ)
+    (h_alpha : 0 ≤ alpha) (h_gamma : 0 ≤ gamma)
+    (h_stance : ∀ k : ℕ, V_pre k ≤ alpha * (V_sag k + V_lat k))
+    (h_impact : ∀ k : ℕ,
+      V_sag (k + 1) + V_lat (k + 1) ≤ gamma * V_pre k) :
+    ∀ k : ℕ, V_sag k + V_lat k ≤
+      (alpha * gamma) ^ k * (V_sag 0 + V_lat 0) := by
+  exact Biped3D.poincare_3d_coupled_contraction
+    V_sag V_lat V_pre alpha gamma h_alpha h_gamma h_stance h_impact
+
+end Discovered.Biped3dPerfectDeadbandAdaptive
 
 end

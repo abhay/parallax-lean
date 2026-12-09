@@ -86,6 +86,50 @@ BIPED_PARAM_SPECS: dict[str, str] = {
     "gait_freq": "float",
 }
 
+BIPED3D_PARAM_SPECS: dict[str, str] = {
+    "m_torso": "float",
+    "m_leg": "float",
+    "l_leg": "float",
+    "l_torso": "float",
+    "hip_half_width": "float",
+    "foot_half_width": "float",
+    "foot_half_length": "float",
+    "i_roll": "float",
+    "i_pitch": "float",
+    "i_yaw": "float",
+    "k_hip_roll": "float",
+    "k_hip_pitch": "float",
+    "k_knee": "float",
+    "k_bi": "float",
+    "c_pas": "float",
+    "ankle_pitch_stiff": "float",
+    "ankle_pitch_damp": "float",
+    "ankle_roll_stiff": "float",
+    "ankle_roll_damp": "float",
+    "kp_roll": "float",
+    "kd_roll": "float",
+    "kp_pitch": "float",
+    "kd_pitch": "float",
+    "kp_knee": "float",
+    "kd_knee": "float",
+    "adaptive_beta_roll": "float",
+    "adaptive_beta_pitch": "float",
+    "blackout_damp": "float",
+    "gait_amp": "float",
+    "gait_freq": "float",
+    "roll_sway_amp": "float",
+    "k_cp_sag": "float",
+    "k_cp_lat": "float",
+    "swing_knee_lift": "float",
+    "pitch_blackout_gain": "float",
+    "kp_ankle_pitch": "float",
+    "kd_ankle_pitch": "float",
+    "kp_ankle_roll": "float",
+    "kd_ankle_roll": "float",
+    "k_retract": "float",
+    "ankle_deadband": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -289,6 +333,11 @@ def extract_biped_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, BIPED_PARAM_SPECS)
 
 
+def extract_biped3d_params(lean_source: str) -> dict[str, Any]:
+    """Extract concrete 6-DOF 3D MuJoCo biped parameter `def` bindings from Lean 4 source."""
+    return _extract_params(lean_source, BIPED3D_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -324,10 +373,12 @@ def reconcile_sim_config(
         lean_params = extract_multilink_params(lean_source)
     elif normalized_track == "biped":
         lean_params = extract_biped_params(lean_source)
+    elif normalized_track == "biped3d":
+        lean_params = extract_biped3d_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-            "'multilink', or 'biped'."
+            "'multilink', 'biped', or 'biped3d'."
         )
 
     effective_config = dict(proposed_config)

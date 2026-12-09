@@ -50,6 +50,7 @@ OUTER_CANDIDATE_NAMESPACES: frozenset[str] = frozenset(
         "CoupledCandidate",
         "MultiLinkCandidate",
         "BipedCandidate",
+        "Biped3DCandidate",
     }
 )
 IMPORT_LINE_RE = re.compile(r"^\s*import\s+[\w.]+\s*$")
@@ -126,7 +127,14 @@ def strip_candidate_wrapper(lean_code: str) -> str:
                 if outer_ns in OUTER_CANDIDATE_NAMESPACES:
                     lines.pop(last_code_idx)
                     lines.pop(first_code_idx)
-                elif outer_ns in ("GCTRobotics", "CoDesign", "Coupled", "MultiLink", "Biped3Link"):
+                elif outer_ns in (
+                    "GCTRobotics",
+                    "CoDesign",
+                    "Coupled",
+                    "MultiLink",
+                    "Biped3Link",
+                    "Biped3D",
+                ):
                     lines.pop(last_code_idx)
                     lines[first_code_idx] = f"open {outer_ns}"
 
@@ -475,7 +483,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--track",
-        choices=("gct", "codesign", "coupled", "multilink", "biped"),
+        choices=("gct", "codesign", "coupled", "multilink", "biped", "biped3d"),
         default=None,
         help="Optional track filter for --report",
     )

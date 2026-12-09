@@ -72,6 +72,13 @@ def _worker_main() -> None:
                     result = falsify_biped_mujoco.run_adversarial_suite(cfg)
                 else:
                     result = falsify_biped_mujoco.simulate_biped_mujoco(cfg)
+            elif track == "biped3d":
+                import falsify_biped3d_mujoco
+
+                if adversarial:
+                    result = falsify_biped3d_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_biped3d_mujoco.simulate_biped3d_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 
