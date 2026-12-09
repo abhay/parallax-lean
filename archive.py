@@ -64,6 +64,11 @@ TARGET_NICHE_AXES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, 
         ("climber", "stable"),
         ("grf_crawl", "basic"),
     ),
+    "quadruped_parkour": (
+        ("agile", "steady"),
+        ("clean_gaps", "stable"),
+        ("stone_ice", "basic"),
+    ),
 }
 
 
@@ -292,9 +297,35 @@ def compute_niche(
         mode_tier = "grf_crawl" if (use_grf and crawl_frac > 0.05) else "basic"
         return speed_tier, climb_tier, mode_tier
 
+    if track == "quadruped_parkour":
+        fwd_x = float(sim_result.get("mean_forward_x_m", 0.0))
+        cot = float(sim_result.get("cost_of_transport", sim_result.get("mean_cot", float("inf"))))
+        if fwd_x >= 3.80 and cot < 1.45:
+            speed_tier = "agile"
+        elif fwd_x >= 2.80:
+            speed_tier = "steady"
+        else:
+            speed_tier = "slow"
+
+        surv = float(sim_result.get("survival_rate", sim_result.get("recovery_rate", 0.0)))
+        canyon = float(sim_result.get("canyon_clear_rate", 0.0))
+        gaps = float(sim_result.get("mean_gap_drops", float("inf")))
+        if surv >= 0.95 and canyon >= 0.95 and gaps <= 0.50:
+            gap_tier = "clean_gaps"
+        elif surv >= 0.80 and canyon >= 0.75:
+            gap_tier = "stable"
+        else:
+            gap_tier = "failed"
+
+        has_stone = float(sim_config.get("stone_margin", 0.0)) >= 0.015
+        has_ice = float(sim_config.get("slip_cone_decay", 0.0)) >= 0.20
+        mode_tier = "stone_ice" if (has_stone and has_ice) else "basic"
+        return speed_tier, gap_tier, mode_tier
+
     raise ValueError(
         f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-        "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', or 'quadruped_climb'."
+        "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
+        "'quadruped_climb', or 'quadruped_parkour'."
     )
 
 

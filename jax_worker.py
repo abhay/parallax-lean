@@ -100,6 +100,13 @@ def _worker_main() -> None:
                     result = falsify_quadruped_climb_mujoco.run_adversarial_suite(cfg)
                 else:
                     result = falsify_quadruped_climb_mujoco.simulate_quadruped_climb_mujoco(cfg)
+            elif track == "quadruped_parkour":
+                import falsify_quadruped_parkour_mujoco
+
+                if adversarial:
+                    result = falsify_quadruped_parkour_mujoco.run_adversarial_suite(cfg)
+                else:
+                    result = falsify_quadruped_parkour_mujoco.simulate_quadruped_parkour_mujoco(cfg)
             else:
                 raise ValueError(f"Unsupported track {track!r}")
 

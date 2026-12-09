@@ -419,6 +419,59 @@ QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT = (
     "and 'sim_config' (dict with all 61 parameters matching the Lean defs)."
 )
 
+QUADRUPED_PARKOUR_PROPOSER_SYSTEM_PROMPT = (
+    "You are a closed-loop 3D perception-locomotion co-design researcher. "
+    "Propose a Lean 4 verified joint design coupling Verified-GCT streaming 3D perception "
+    "(`k_window`, `compact_bank_cap`, `s_floor`, `use_spatial_rope`) with a general 12-DOF "
+    "quadruped traversing 6 pairs of discrete stepping stones separated by TRUE open chasms "
+    "(10-14 cm std, 12-17 cm adv with -0.60 m chasm floor below) and 2 slippery ice patches "
+    "(`mu = 0.20-0.28` std, `0.14-0.22` adv) under pushes, yaw kicks, camber, and blackouts. "
+    "Co-design: (1) leg morphology (`l_thigh`, `l_shin`, `half_length`, `half_width`, `m_trunk`, "
+    "`m_leg`, `z_stand`), (2) runtime GRF friction-cone allocation (`use_grf_cone_proj`, "
+    "`grf_mu_est`, `grf_kp_z`, `grf_kd_z`, `grf_k_roll`, `grf_k_pitch`, `grf_kx`, `grf_ky`, "
+    "`grf_k_yaw`, `stance_pd_scale`, `grf_td_ramp`, `grf_fn_ratio`), and (3) parkour stone "
+    "foothold targeting, gap bridging, and online ice friction-cone shrinking (`stone_margin`, "
+    "`gap_reach_gain`, `mu_ice_floor`, `slip_cone_decay`, `ice_vel_scale`). "
+    "Keep parameters strictly within physical bounds: `5.0 <= m_trunk <= 10.5`, "
+    "`0.75 <= m_leg <= 2.0`, `0.19 <= l_thigh <= 0.27`, `0.19 <= l_shin <= 0.27`, "
+    "`0.17 <= half_length <= 0.28`, `0.10 <= half_width <= 0.185`, "
+    "`0.25 <= z_stand <= 0.84*(l_thigh+l_shin)`, `0.05 <= s_floor <= 2.0`, "
+    "`2 <= k_window <= 64`, `16 <= compact_bank_cap <= 1024`, "
+    "`use_spatial_rope in {0.0, 1.0}`, `use_grf_cone_proj in {0.0, 1.0}`, "
+    "`0.20 <= grf_mu_est <= 0.90`, `0.05 <= stance_pd_scale <= 0.85`, "
+    "`0.0 <= grf_td_ramp <= 0.25`, `0.45 <= grf_fn_ratio <= 0.95`, "
+    "`0.0 <= stone_margin <= 0.09`, `0.0 <= gap_reach_gain <= 1.50`, "
+    "`0.12 <= mu_ice_floor <= 0.80`, `0.0 <= slip_cone_decay <= 1.0`, "
+    "`0.40 <= ice_vel_scale <= 1.0`. "
+    "WORKING PHYSICS REGIME: Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`, "
+    "`k_window in [6, 10]`, `compact_bank_cap in [96, 128]`), runtime GRF cone projection "
+    "(`use_grf_cone_proj = 1.0`, `grf_mu_est in [0.38, 0.50]`, `stance_pd_scale in [0.35, 0.60]`, "
+    "`grf_td_ramp in [0.03, 0.10]`, `grf_fn_ratio in [0.68, 0.86]`), parkour stone & ice controls "
+    "(`stone_margin in [0.048, 0.074]`, `gap_reach_gain in [1.0, 1.45]`, "
+    "`mu_ice_floor in [0.14, 0.24]`, `slip_cone_decay in [0.50, 0.90]`, "
+    "`ice_vel_scale in [0.68, 0.90]`), longer legs (`l_thigh in [0.245, 0.27]`, "
+    "`l_shin in [0.240, 0.268]`, `z_stand in [0.35, 0.39]`, `half_length in [0.245, 0.278]`, "
+    "`half_width in [0.16, 0.182]`, `m_trunk in [7.2, 10.2]`, `m_leg in [0.85, 1.05]`), and "
+    "brisk trot (`v_target in [1.05, 1.28]`, `trot_freq in [2.25, 2.65]`, "
+    "`duty_factor in [0.52, 0.58]`, `stride_amp in [0.130, 0.155]`, "
+    "`swing_lift in [0.065, 0.095]`, "
+    "`step_clear_margin in [0.030, 0.052]`). "
+    "HARD PASSING GATES: `passed=True` requires ALL SIX: `survival_rate >= 0.80`, "
+    "`canyon_clear_rate >= 0.75`, `mean_forward_x_m >= 2.80`, `mean_gap_drops <= 1.25`, "
+    "`mean_cot < 2.20`, and `max_torque_ratio <= 1.0`. Target top niche "
+    "`agile:clean_gaps:stone_ice` (`survival_rate >= 0.95`, `canyon_clear_rate >= 0.95`, "
+    "`mean_gap_drops <= 0.50`, `mean_forward_x_m >= 3.80`, `mean_cot < 1.45`). "
+    "Prove certificates using `Axioms.Quadruped3D`: `foothold_inside_stone_safe`, "
+    "`gap_leap_clearance_safe`, `adaptive_ice_friction_cone_safe`, "
+    "`friction_cone_projection_safe`, `jacobian_transpose_torque_bound`, "
+    "`compliant_grf_torque_unsaturated`, `quad_3axis_adaptive_drift_cap`, "
+    "`quad_blackout_four_leg_dissipates`, and `ring_bank_bounded_perception_latency`. "
+    "Do NOT write a `module` header (use `import Axioms.Quadruped3D`). "
+    "Output strict JSON with keys: 'hypothesis' (str), 'lean_code' (complete "
+    "QuadrupedParkourCandidate.lean importing Axioms.Quadruped3D with zero sorry or custom "
+    "axioms), and 'sim_config' (dict with all 60 parameters matching the Lean defs)."
+)
+
 PROVER_SYSTEM_PROMPT = (
     "Fix the Lean 4 proof errors in the candidate file. "
     "Output ONLY valid Lean 4 code with no prose. "
@@ -495,6 +548,12 @@ TRACK_SPECS: dict[str, TrackSpec] = {
         axiom_rel="Axioms/Quadruped3D.lean",
         candidate_rel="QuadrupedClimbCandidate.lean",
         system_prompt=QUADRUPED_CLIMB_PROPOSER_SYSTEM_PROMPT,
+    ),
+    "quadruped_parkour": TrackSpec(
+        name="quadruped_parkour",
+        axiom_rel="Axioms/Quadruped3D.lean",
+        candidate_rel="QuadrupedParkourCandidate.lean",
+        system_prompt=QUADRUPED_PARKOUR_PROPOSER_SYSTEM_PROMPT,
     ),
 }
 
@@ -768,6 +827,67 @@ DEFAULT_QUADRUPED_CLIMB_FIXED_CONFIG: dict[str, float] = {
     "k_yaw_steer": 0.28,
 }
 
+DEFAULT_QUADRUPED_PARKOUR_FIXED_CONFIG: dict[str, float] = {
+    "k_window": 8.0,
+    "compact_bank_cap": 112.0,
+    "s_floor": 2.0,
+    "use_spatial_rope": 1.0,
+    "m_trunk": 8.2,
+    "m_leg": 0.92,
+    "l_thigh": 0.265,
+    "l_shin": 0.260,
+    "half_length": 0.265,
+    "half_width": 0.175,
+    "z_stand": 0.375,
+    "k_abd_pas": 1.4,
+    "k_hip_pas": 1.6,
+    "k_knee_pas": 1.8,
+    "c_pas": 0.10,
+    "use_grf_cone_proj": 1.0,
+    "grf_mu_est": 0.44,
+    "grf_kp_z": 520.0,
+    "grf_kd_z": 40.0,
+    "grf_k_roll": 200.0,
+    "grf_k_pitch": 240.0,
+    "grf_kx": 135.0,
+    "grf_ky": 78.0,
+    "grf_k_yaw": 80.0,
+    "stance_pd_scale": 0.48,
+    "grf_td_ramp": 0.06,
+    "grf_fn_ratio": 0.78,
+    "stone_margin": 0.062,
+    "gap_reach_gain": 1.30,
+    "mu_ice_floor": 0.18,
+    "slip_cone_decay": 0.72,
+    "ice_vel_scale": 0.80,
+    "kp_abd": 60.0,
+    "kd_abd": 3.6,
+    "kp_hip": 76.0,
+    "kd_hip": 4.0,
+    "kp_knee": 82.0,
+    "kd_knee": 4.2,
+    "kp_roll_z": 0.28,
+    "kd_roll_z": 0.044,
+    "kp_pitch_z": 0.30,
+    "kd_pitch_z": 0.044,
+    "kp_yaw": 0.64,
+    "kd_yaw": 0.10,
+    "adaptive_beta_roll": 3.6,
+    "adaptive_beta_pitch": 3.6,
+    "adaptive_beta_yaw": 4.0,
+    "blackout_damp": 7.5,
+    "v_target": 1.22,
+    "trot_freq": 2.42,
+    "duty_factor": 0.54,
+    "stride_amp": 0.145,
+    "swing_lift": 0.075,
+    "k_step_lift": 1.25,
+    "step_clear_margin": 0.038,
+    "k_cp_sag": 0.11,
+    "k_cp_lat": 0.22,
+    "k_yaw_steer": 0.24,
+}
+
 
 DEFAULT_LOCAL_WORKERS = min(4, os.cpu_count() or 4)
 
@@ -1006,6 +1126,16 @@ def build_exploration_directive(
                 "3-Foot Static Crawl supervisor (`h_trot_max`, `crawl_freq`, `crawl_duty`, "
                 "`crawl_com_shift`) for 100% survival, 100% tall-ledge climb (`11-15 cm`), "
                 "`mean_forward_x_m >= 3.0 m`, low slip, minimal toe-stubs, and `mean_cot < 1.35`."
+            )
+        elif track == "quadruped_parkour":
+            guidance = (
+                "Jointly co-evolve Verified-GCT (`s_floor = 2.0`, `use_spatial_rope = 1.0`), "
+                "long-reach leg morphology (`l_thigh`, `l_shin`, `half_length`, `half_width`), "
+                "runtime GRF cone allocation (`use_grf_cone_proj = 1.0`, `stance_pd_scale`, "
+                "`grf_fn_ratio`), stone foothold targeting (`stone_margin`, `gap_reach_gain`), "
+                "and adaptive ice friction-cone shrinking (`mu_ice_floor`, `slip_cone_decay`, "
+                "`ice_vel_scale`) for 100% canyon clearance across open gaps & slick ice, "
+                "`mean_gap_drops <= 0.50`, `mean_forward_x_m >= 3.80 m`, and `mean_cot < 1.45`."
             )
         else:
             guidance = "Explore a distinct parameter basin rather than micro-tweaking one parent."
@@ -1656,7 +1786,7 @@ def run_local_check(
             adversarial=adversarial,
             track="quadruped3d",
         )
-    else:
+    elif track == "quadruped_climb":
         baseline = run_jax_falsifier(
             {},
             workspace,
@@ -1674,6 +1804,25 @@ def run_local_check(
             workspace,
             adversarial=adversarial,
             track="quadruped_climb",
+        )
+    else:
+        baseline = run_jax_falsifier(
+            {},
+            workspace,
+            adversarial=adversarial,
+            track="quadruped_parkour",
+        )
+        candidate_source = (workspace / track_spec.candidate_rel).read_text(encoding="utf-8")
+        fixed_cfg, _ = reconcile_parameters(
+            candidate_source,
+            DEFAULT_QUADRUPED_PARKOUR_FIXED_CONFIG,
+            track="quadruped_parkour",
+        )
+        fixed = run_jax_falsifier(
+            fixed_cfg,
+            workspace,
+            adversarial=adversarial,
+            track="quadruped_parkour",
         )
 
     print(f"[Local JAX Baseline:{track}] {json.dumps(baseline)}")
@@ -1845,7 +1994,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="gct",
         help=(
             "Discovery track: gct, codesign, coupled, multilink, biped, biped3d, "
-            "coupled3d, quadruped3d, or quadruped_climb"
+            "coupled3d, quadruped3d, quadruped_climb, or quadruped_parkour"
         ),
     )
     parser.add_argument("--steps", type=int, default=50, help="Number of discovery iterations")

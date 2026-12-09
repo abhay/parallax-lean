@@ -38,6 +38,21 @@ POLISH_SPECS: dict[str, dict[str, tuple[float, float, float]]] = {
         "kp_hip": (55.0, 92.0, 4.0),
         "kp_knee": (60.0, 96.0, 4.0),
     },
+    "quadruped_parkour": {
+        "stone_margin": (0.030, 0.082, 0.008),
+        "gap_reach_gain": (0.60, 1.48, 0.12),
+        "mu_ice_floor": (0.12, 0.32, 0.03),
+        "slip_cone_decay": (0.30, 0.98, 0.08),
+        "ice_vel_scale": (0.55, 0.96, 0.06),
+        "stance_pd_scale": (0.25, 0.72, 0.05),
+        "grf_fn_ratio": (0.58, 0.90, 0.05),
+        "trot_freq": (2.05, 2.75, 0.08),
+        "v_target": (0.95, 1.28, 0.05),
+        "stride_amp": (0.115, 0.158, 0.008),
+        "swing_lift": (0.055, 0.105, 0.008),
+        "kp_hip": (55.0, 96.0, 4.0),
+        "kp_knee": (60.0, 98.0, 4.0),
+    },
     "quadruped3d": {
         "v_target": (0.80, 1.35, 0.06),
         "trot_freq": (2.00, 2.85, 0.08),
@@ -369,8 +384,73 @@ def _camera_screen_quadruped_climb(
         estimator.close()
 
 
+def _camera_screen_quadruped_parkour(
+    cfg: dict[str, Any],
+    *,
+    adversarial: bool = False,
+    n_episodes: int = 4,
+) -> dict[str, Any]:
+    """Run live 64x80 occluded `nose_depth_cam` gate on `quadruped_parkour`."""
+    from falsify_quadruped_parkour_mujoco import (
+        ParkourDepthEstimator,
+        evaluate_quadruped_parkour_mujoco,
+    )
+
+    s_floor = float(cfg.get("s_floor", 2.0))
+    use_spatial_rope = float(cfg.get("use_spatial_rope", 1.0)) >= 0.5
+    bank_cap = int(round(float(cfg.get("compact_bank_cap", 112.0))))
+    estimator = ParkourDepthEstimator(
+        None,
+        s_floor=s_floor,
+        use_spatial_rope=use_spatial_rope,
+        compact_bank_cap=bank_cap,
+    )
+    try:
+        if adversarial:
+            res = evaluate_quadruped_parkour_mujoco(
+                cfg,
+                n_episodes=n_episodes,
+                seed=42,
+                duration_s=9.5,
+                gap_width_range=(0.12, 0.17),
+                stone_len_range=(0.26, 0.32),
+                step_elev_max=0.095,
+                mu_dry_range=(0.52, 0.88),
+                mu_ice_range=(0.14, 0.22),
+                payload_range=(0.82, 1.18),
+                drift_max=0.080,
+                lat_push_max_n=48.0,
+                sag_push_max_n=26.0,
+                yaw_push_max_nm=8.5,
+                slope_roll_max=0.060,
+                raw_z_err_max=0.026,
+                blackout_dur_s=0.32,
+                perception_fn=estimator,
+            )
+        else:
+            res = evaluate_quadruped_parkour_mujoco(
+                cfg,
+                n_episodes=n_episodes,
+                seed=0,
+                perception_fn=estimator,
+            )
+        return {
+            "passed": bool(res.get("passed", False)),
+            "survival_rate": float(res.get("survival_rate", 0.0)),
+            "canyon_clear_rate": float(res.get("canyon_clear_rate", 0.0)),
+            "mean_forward_x_m": float(res.get("mean_forward_x_m", 0.0)),
+            "mean_cot": float(res.get("mean_cot", 0.0)),
+            "mean_gap_drops": float(res.get("mean_gap_drops", 0.0)),
+            "frames_rendered": int(estimator.frames_rendered),
+            "occlusion_frames": int(estimator.occlusion_frames),
+        }
+    finally:
+        estimator.close()
+
+
 CAMERA_SCREEN_HOOKS: dict[str, Callable[..., dict[str, Any]]] = {
     "quadruped_climb": _camera_screen_quadruped_climb,
+    "quadruped_parkour": _camera_screen_quadruped_parkour,
 }
 
 

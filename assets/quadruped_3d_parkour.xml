@@ -1,0 +1,131 @@
+<mujoco model="quadruped_3d_parkour_terrain">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="RK4" iterations="50">
+    <!-- Stone positions, gap widths, and elevations are randomized per episode via
+         model.geom_pos / model.geom_size; disable static BVH midphase so dynamic box
+         surfaces collide cleanly without stale AABBs. -->
+    <flag midphase="disable"/>
+  </option>
+
+  <visual>
+    <global offwidth="320" offheight="240"/>
+    <!-- MuJoCo scales znear/zfar by model.stat.extent (~12 m), so 0.005 gives ~6 cm near plane. -->
+    <map znear="0.005" zfar="12.0"/>
+  </visual>
+
+  <default>
+    <joint damping="0.12" armature="0.015"/>
+    <geom condim="3" friction="0.7 0.005 0.0001" contype="1" conaffinity="1"/>
+  </default>
+
+  <worldbody>
+    <!-- Deep chasm floor below the stepping-stone canyon (z = -0.60 m).
+         Any foot that misses a stepping stone drops into an open gap with no support. -->
+    <geom name="chasm_floor" type="plane" pos="0 0 -0.60" size="35 18 0.1" rgba="0.18 0.20 0.24 1"/>
+
+    <!-- Solid launch deck (x in [-1.50, 0.45 m], top at z = 0.0) -->
+    <geom name="launch_deck" type="box" pos="-0.525 0 -0.14" size="0.975 2.00 0.14" rgba="0.72 0.76 0.82 1"/>
+
+    <!-- 6 pairs of discrete left/right stepping stones separated by open gaps (x ~ 0.60..3.45 m).
+         Each stone has half-thickness 0.14 m so geom_pos.z = h - 0.14 places the top at z = h.
+         Stone half-length, X center, elevation, and friction (normal vs slippery ice) are
+         randomized per episode. -->
+    <geom name="stone_0_l" type="box" pos="0.76  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="stone_0_r" type="box" pos="0.76 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="stone_1_l" type="box" pos="1.26  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="stone_1_r" type="box" pos="1.26 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="stone_2_l" type="box" pos="1.76  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.55 0.82 0.96 1"/>
+    <geom name="stone_2_r" type="box" pos="1.76 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.50 0.78 0.94 1"/>
+    <geom name="stone_3_l" type="box" pos="2.26  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="stone_3_r" type="box" pos="2.26 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+    <geom name="stone_4_l" type="box" pos="2.76  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.55 0.82 0.96 1"/>
+    <geom name="stone_4_r" type="box" pos="2.76 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.50 0.78 0.94 1"/>
+    <geom name="stone_5_l" type="box" pos="3.26  0.90 -0.14" size="0.19 0.90 0.14" rgba="0.58 0.64 0.72 1"/>
+    <geom name="stone_5_r" type="box" pos="3.26 -0.90 -0.14" size="0.19 0.90 0.14" rgba="0.54 0.60 0.68 1"/>
+
+    <!-- Solid landing deck after the canyon (x in [3.55, 8.55 m], top at z = 0.0) -->
+    <geom name="landing_deck" type="box" pos="6.05 0 -0.14" size="2.50 2.00 0.14" rgba="0.68 0.74 0.72 1"/>
+
+    <!-- General open-science 12-DOF quadruped with forward-tilted egocentric depth camera -->
+    <body name="trunk" pos="0 0 0.36">
+      <freejoint name="root"/>
+      <geom name="trunk_geom" type="box" pos="0 0 0" size="0.24 0.115 0.052" mass="7.2" rgba="0.22 0.45 0.78 1"/>
+      <camera name="nose_depth_cam" pos="0.25 0 0.03" fovy="64" xyaxes="0 -1 0 0.529919 0 0.848048"/>
+
+      <!-- Front-Left (FL) 3-DOF leg: abd (X) -> hip (Y) -> knee (Y) -> sphere foot -->
+      <body name="fl_abd_body" pos="0.21 0.125 0">
+        <joint name="fl_abd" type="hinge" axis="1 0 0" range="-0.60 0.60" stiffness="0" damping="0.30"/>
+        <geom name="fl_abd_geom" type="cylinder" pos="0 0 0" euler="0 1.5708 0" size="0.036 0.032" mass="0.35" contype="0" conaffinity="0" rgba="0.32 0.34 0.38 1"/>
+        <body name="fl_thigh" pos="0 0.045 0">
+          <joint name="fl_hip" type="hinge" axis="0 1 0" range="-1.6 1.9" stiffness="0" damping="0.25"/>
+          <geom name="fl_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.024" mass="0.55" rgba="0.22 0.62 0.42 1"/>
+          <body name="fl_shin" pos="0 0 -0.22">
+            <joint name="fl_knee" type="hinge" axis="0 1 0" range="-2.60 -0.22" stiffness="0" damping="0.20"/>
+            <geom name="fl_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.017" mass="0.22" rgba="0.28 0.72 0.52 1"/>
+            <geom name="fl_foot" type="sphere" pos="0 0 -0.22" size="0.022" mass="0.08" rgba="0.14 0.15 0.18 1"/>
+          </body>
+        </body>
+      </body>
+
+      <!-- Front-Right (FR) 3-DOF leg -->
+      <body name="fr_abd_body" pos="0.21 -0.125 0">
+        <joint name="fr_abd" type="hinge" axis="1 0 0" range="-0.60 0.60" stiffness="0" damping="0.30"/>
+        <geom name="fr_abd_geom" type="cylinder" pos="0 0 0" euler="0 1.5708 0" size="0.036 0.032" mass="0.35" contype="0" conaffinity="0" rgba="0.32 0.34 0.38 1"/>
+        <body name="fr_thigh" pos="0 -0.045 0">
+          <joint name="fr_hip" type="hinge" axis="0 1 0" range="-1.6 1.9" stiffness="0" damping="0.25"/>
+          <geom name="fr_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.024" mass="0.55" rgba="0.78 0.38 0.24 1"/>
+          <body name="fr_shin" pos="0 0 -0.22">
+            <joint name="fr_knee" type="hinge" axis="0 1 0" range="-2.60 -0.22" stiffness="0" damping="0.20"/>
+            <geom name="fr_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.017" mass="0.22" rgba="0.88 0.48 0.32 1"/>
+            <geom name="fr_foot" type="sphere" pos="0 0 -0.22" size="0.022" mass="0.08" rgba="0.14 0.15 0.18 1"/>
+          </body>
+        </body>
+      </body>
+
+      <!-- Rear-Left (RL) 3-DOF leg -->
+      <body name="rl_abd_body" pos="-0.21 0.125 0">
+        <joint name="rl_abd" type="hinge" axis="1 0 0" range="-0.60 0.60" stiffness="0" damping="0.30"/>
+        <geom name="rl_abd_geom" type="cylinder" pos="0 0 0" euler="0 1.5708 0" size="0.036 0.032" mass="0.35" contype="0" conaffinity="0" rgba="0.32 0.34 0.38 1"/>
+        <body name="rl_thigh" pos="0 0.045 0">
+          <joint name="rl_hip" type="hinge" axis="0 1 0" range="-1.6 1.9" stiffness="0" damping="0.25"/>
+          <geom name="rl_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.024" mass="0.55" rgba="0.22 0.62 0.42 1"/>
+          <body name="rl_shin" pos="0 0 -0.22">
+            <joint name="rl_knee" type="hinge" axis="0 1 0" range="-2.60 -0.22" stiffness="0" damping="0.20"/>
+            <geom name="rl_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.017" mass="0.22" rgba="0.28 0.72 0.52 1"/>
+            <geom name="rl_foot" type="sphere" pos="0 0 -0.22" size="0.022" mass="0.08" rgba="0.14 0.15 0.18 1"/>
+          </body>
+        </body>
+      </body>
+
+      <!-- Rear-Right (RR) 3-DOF leg -->
+      <body name="rr_abd_body" pos="-0.21 -0.125 0">
+        <joint name="rr_abd" type="hinge" axis="1 0 0" range="-0.60 0.60" stiffness="0" damping="0.30"/>
+        <geom name="rr_abd_geom" type="cylinder" pos="0 0 0" euler="0 1.5708 0" size="0.036 0.032" mass="0.35" contype="0" conaffinity="0" rgba="0.32 0.34 0.38 1"/>
+        <body name="rr_thigh" pos="0 -0.045 0">
+          <joint name="rr_hip" type="hinge" axis="0 1 0" range="-1.6 1.9" stiffness="0" damping="0.25"/>
+          <geom name="rr_thigh_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.024" mass="0.55" rgba="0.78 0.38 0.24 1"/>
+          <body name="rr_shin" pos="0 0 -0.22">
+            <joint name="rr_knee" type="hinge" axis="0 1 0" range="-2.60 -0.22" stiffness="0" damping="0.20"/>
+            <geom name="rr_shin_geom" type="capsule" fromto="0 0 0 0 0 -0.22" size="0.017" mass="0.22" rgba="0.88 0.48 0.32 1"/>
+            <geom name="rr_foot" type="sphere" pos="0 0 -0.22" size="0.022" mass="0.08" rgba="0.14 0.15 0.18 1"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="act_fl_abd" joint="fl_abd" gear="1" ctrlrange="-24 24"/>
+    <motor name="act_fl_hip" joint="fl_hip" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_fl_knee" joint="fl_knee" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_fr_abd" joint="fr_abd" gear="1" ctrlrange="-24 24"/>
+    <motor name="act_fr_hip" joint="fr_hip" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_fr_knee" joint="fr_knee" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_rl_abd" joint="rl_abd" gear="1" ctrlrange="-24 24"/>
+    <motor name="act_rl_hip" joint="rl_hip" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_rl_knee" joint="rl_knee" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_rr_abd" joint="rr_abd" gear="1" ctrlrange="-24 24"/>
+    <motor name="act_rr_hip" joint="rr_hip" gear="1" ctrlrange="-36 36"/>
+    <motor name="act_rr_knee" joint="rr_knee" gear="1" ctrlrange="-36 36"/>
+  </actuator>
+</mujoco>

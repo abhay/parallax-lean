@@ -218,6 +218,29 @@ QUADRUPED_CLIMB_PARAM_SPECS: dict[str, str] = {
     "crawl_com_shift": "float",
 }
 
+QUADRUPED_PARKOUR_PARAM_SPECS: dict[str, str] = {
+    **QUADRUPED3D_PARAM_SPECS,
+    "l_thigh": "float",
+    "l_shin": "float",
+    "use_grf_cone_proj": "float",
+    "grf_mu_est": "float",
+    "grf_kp_z": "float",
+    "grf_kd_z": "float",
+    "grf_k_roll": "float",
+    "grf_k_pitch": "float",
+    "grf_kx": "float",
+    "grf_ky": "float",
+    "grf_k_yaw": "float",
+    "stance_pd_scale": "float",
+    "grf_td_ramp": "float",
+    "grf_fn_ratio": "float",
+    "stone_margin": "float",
+    "gap_reach_gain": "float",
+    "mu_ice_floor": "float",
+    "slip_cone_decay": "float",
+    "ice_vel_scale": "float",
+}
+
 FLOAT_MISMATCH_TOL = 1e-6
 
 _ALLOWED_TYPE_NAMES = frozenset({"ℝ", "Real", "Float", "ℚ", "Rat", "ℕ", "Nat", "ℤ", "Int", "Bool"})
@@ -441,6 +464,11 @@ def extract_quadruped_climb_params(lean_source: str) -> dict[str, Any]:
     return _extract_params(lean_source, QUADRUPED_CLIMB_PARAM_SPECS)
 
 
+def extract_quadruped_parkour_params(lean_source: str) -> dict[str, Any]:
+    """Extract stepping-stone, open-gap, and adaptive-ice quadruped parameter `def` bindings."""
+    return _extract_params(lean_source, QUADRUPED_PARKOUR_PARAM_SPECS)
+
+
 def _values_conflict(proposed: Any, lean_val: Any) -> bool:
     if isinstance(lean_val, bool):
         return (not isinstance(proposed, bool)) or (proposed != lean_val)
@@ -484,10 +512,13 @@ def reconcile_sim_config(
         lean_params = extract_quadruped3d_params(lean_source)
     elif normalized_track == "quadruped_climb":
         lean_params = extract_quadruped_climb_params(lean_source)
+    elif normalized_track == "quadruped_parkour":
+        lean_params = extract_quadruped_parkour_params(lean_source)
     else:
         raise ValueError(
             f"Unsupported track {track!r}; expected 'gct', 'codesign', 'coupled', "
-            "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', or 'quadruped_climb'."
+            "'multilink', 'biped', 'biped3d', 'coupled3d', 'quadruped3d', "
+            "'quadruped_climb', or 'quadruped_parkour'."
         )
 
     effective_config = dict(proposed_config)

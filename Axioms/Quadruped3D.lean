@@ -464,6 +464,63 @@ theorem grf_normal_cap_torque_headroom
     _ ≤ (l1 + l2) * (1 + mu) * (r_fn * weight) + tau_pd_cap := by linarith
     _ ≤ eta * tau_limit := hbudget
 
+/-- Discrete stepping-stone foothold containment certificate: when horizontal stone-center
+    localization error obeys `|x_est - x_center| ≤ eps_x` and safety margin `m_stone > 0`
+    satisfies `eps_x + m_stone ≤ half_stone`, placing a foot within
+    `|x_foot - x_est| ≤ half_stone - eps_x - m_stone` strictly guarantees the physical foot
+    lands inside the stone with at least `m_stone` clearance from both open-gap edges. -/
+theorem foothold_inside_stone_safe
+    (x_foot x_est x_center half_stone eps_x m_stone : ℝ)
+    (h_mpos : 0 < m_stone)
+    (h_loc : |x_est - x_center| ≤ eps_x)
+    (h_cmd : |x_foot - x_est| ≤ half_stone - eps_x - m_stone) :
+    |x_foot - x_center| ≤ half_stone - m_stone ∧
+      m_stone ≤ half_stone - |x_foot - x_center| ∧
+      0 < half_stone - |x_foot - x_center| := by
+  have h_tri : |x_foot - x_center| ≤ |x_foot - x_est| + |x_est - x_center| := by
+    have heq : x_foot - x_center = (x_foot - x_est) + (x_est - x_center) := by ring
+    rw [heq]
+    exact abs_add_le _ _
+  have h_bound : |x_foot - x_center| ≤ half_stone - m_stone := by linarith
+  refine ⟨h_bound, ?_, ?_⟩ <;> linarith
+
+/-- Open-gap crossing span certificate: if the swing foot launches at `x_lo` and commands
+    horizontal span `stride_span ≥ (x_gap_end - x_lo) + m_gap` with `m_gap > 0` while
+    clearing the next stone top by `h_margin > 0`, the foot clears the open gap edge
+    horizontally and vertically with strictly positive safety margins. -/
+theorem gap_leap_clearance_safe
+    (x_lo x_td x_gap_end m_gap z_foot h_next h_margin : ℝ)
+    (h_mg : 0 < m_gap) (h_mh : 0 < h_margin)
+    (h_span : x_gap_end + m_gap ≤ x_lo + (x_td - x_lo))
+    (h_z : h_next + h_margin ≤ z_foot) :
+    m_gap ≤ x_td - x_gap_end ∧
+      0 < x_td - x_gap_end ∧
+      h_margin ≤ z_foot - h_next ∧
+      0 < z_foot - h_next := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> linarith
+
+/-- Online ice-patch adaptive friction-cone certificate: whenever slip detection contracts
+    the runtime cone coefficient `mu_eff` to satisfy `0 ≤ mu_eff ≤ mu_ice`, projecting
+    desired tangential GRF `(fx, fy)` via `coneScale fx fy fn mu_eff` strictly obeys the
+    true low-friction ice Coulomb cone (both L1 and Euclidean). -/
+theorem adaptive_ice_friction_cone_safe
+    (fx fy fn mu_eff mu_ice : ℝ)
+    (h_eff_nn : 0 ≤ mu_eff)
+    (h_eff_le : mu_eff ≤ mu_ice)
+    (h_fn : 0 ≤ fn) :
+    let s := coneScale fx fy fn mu_eff
+    |s * fx| + |s * fy| ≤ mu_ice * fn ∧
+      (s * fx) ^ 2 + (s * fy) ^ 2 ≤ (mu_ice * fn) ^ 2 := by
+  dsimp only
+  have h_proj := friction_cone_projection_safe fx fy fn mu_eff h_eff_nn h_fn
+  have h_l1_eff : |coneScale fx fy fn mu_eff * fx| + |coneScale fx fy fn mu_eff * fy| ≤
+      mu_eff * fn := h_proj.1
+  have h_mu_mono : mu_eff * fn ≤ mu_ice * fn := mul_le_mul_of_nonneg_right h_eff_le h_fn
+  have h_l1_ice : |coneScale fx fy fn mu_eff * fx| + |coneScale fx fy fn mu_eff * fy| ≤
+      mu_ice * fn := le_trans h_l1_eff h_mu_mono
+  have h_ice_nn : 0 ≤ mu_ice := le_trans h_eff_nn h_eff_le
+  exact ⟨h_l1_ice, Biped3D.coulomb_3d_friction_cone_safe _ _ fn mu_ice h_ice_nn h_fn h_l1_ice⟩
+
 end Quadruped3D
 
 end
