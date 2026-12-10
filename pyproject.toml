@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parallax-lean"
-version = "0.1.0"
+version = "0.2.0"
 description = "Formal verification and neuro-symbolic co-design for streaming 3D perception and closed-loop robotics in Lean 4, JAX, PyTorch, and MuJoCo"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -5,8 +5,8 @@ type: software
 authors:
   - given-names: Abhay
     family-names: Kumar
-version: 0.1.0
-date-released: 2026-12-08
+version: 0.2.0
+date-released: 2026-12-09
 license: MIT
 repository-code: "https://github.com/abhay/parallax-lean"
 url: "https://github.com/abhay/parallax-lean"

@@ -1,7 +1,7 @@
 \documentclass[10.5pt]{article}
 
-\newcommand{\paperversion}{0.1.0}
-\newcommand{\paperdate}{December 8, 2026}
+\newcommand{\paperversion}{0.2.0}
+\newcommand{\paperdate}{December 9, 2026}
 
 \usepackage[left=0.82in,right=0.82in,top=0.70in,bottom=0.72in]{geometry}
 \usepackage{amsmath,amssymb,amsthm}
@@ -58,10 +58,10 @@
 \small
 \textbf{Abstract.} Formal verification in machine learning and robotics is often treated as a post-hoc safety tax that trades away speed or energy efficiency. We present \textbf{Parallax-Lean}, a machine-checked \textbf{Lean~4.36} verification and neuro-symbolic co-design framework uniting streaming 3D perception invariants with perception-aware closed-loop robotics control and morphology design across \textbf{JAX}, \textbf{PyTorch}, and \textbf{MuJoCo~4.1}. Our results demonstrate that enforcing provable structural invariants directly unlocks faster streaming throughput, bounded memory, stable optimization, and lower mechanical Cost of Transport. As our primary streaming-3D perception case study (\textbf{Verified-GCT}), we audit the Geometric Context Transformer (GCT / \texttt{Robbyant/lingbot-map})~\cite{chen2026lingbotmap} line-by-line against its published codebase, proving both negative refutations and constructive resolutions with zero \texttt{sorry}s and zero custom axioms for four scaling gaps: (1) $O(t)$ per-frame KV growth and $\Omega(T^2)$ cumulative cost; (2) unbounded $1/s$ near-wall translation gradient explosion; (3) bidirectional-versus-causal local-window distribution shift; and (4) temporal Video-RoPE out-of-distribution dephasing and horizon crash past $T=1024$.
 
-Translating these four proofs into a static-shape multi-layer JAX streaming transformer (\code{gct_verified_jax.py}) yields \textbf{2,258\,FPS} under single-compile \code{jax.jit} (\textbf{18.2$\times$} faster than baseline in apples-to-apples eager execution, \textbf{13.6$\times$} smaller KV cache at $T=512$), eliminates \textbf{56.5\%} hidden / \textbf{164.7\%} pose shift at $L=8$, removes Step-6 near-wall training divergence (\texttt{grad} $=2.96\times 10^{17}$), and captures \textbf{93.9\%} of compact-bank revisit attention at $|t_2-t_1|=9{,}000$ (vs.\ \textbf{5.2\%} for temporal Video-RoPE). Applied zero-shot via our drop-in PyTorch patch (\code{lingbot_verified_patch.py}) to the live \textbf{1.16B} \code{lingbot-map.pt} checkpoint on NVIDIA~H100 streaming real \textbf{TUM-RGBD} sequences (\code{freiburg3_long_office_household} and unseen \code{freiburg2_pioneer_slam}), \code{verified_mode=True} cuts special KV tokens \textbf{66--82$\times$} ($1{,}968 \to 24\text{--}30$), speeds up 400-frame streaming \textbf{+45.8\% to +54.4\%}, and eliminates the end-to-end \texttt{RuntimeError} crash at $T=1024$ on both scenes ($0.1620\,\text{m}$ / $0.2081\,\text{m}$ zero-shot; $0.1297\,\text{m}$ after gentle 150-step rank-16 LoRA, whereas stronger short-window pose-only LoRA ablations degrade global ATE without dense geometry supervision). Closing the perception-to-control loop, we prove model-agnostic Lean~4.36 theorems for \textbf{perception-aware adaptive gain scheduling} $k_p(\varepsilon)=k_{p,0}/(1+\beta\varepsilon)$, 2-link hybrid-impact dissipation, and 3-link bipedal Poincaré contraction, evolving a promoted MuJoCo~4.1 3-link biped elite (\code{Discovered.BipedUltraContractingAdaptive}) with \textbf{100\% survival}, \textbf{10.4$\times$ lower CoT} ($0.0435 \to 0.0042$), \textbf{2.8$\times$ lower peak torque} ($8.53\,\text{N}\cdot\text{m}$), and strict Poincaré contraction (\textbf{0.849}).
+Translating these four proofs into a static-shape multi-layer JAX streaming transformer (\code{gct_verified_jax.py}) yields \textbf{2,258\,FPS} under single-compile \code{jax.jit} (\textbf{18.2$\times$} faster than baseline in apples-to-apples eager execution, \textbf{13.6$\times$} smaller KV cache at $T=512$), eliminates \textbf{56.5\%} hidden / \textbf{164.7\%} pose shift at $L=8$, removes Step-6 near-wall training divergence (\texttt{grad} $=2.96\times 10^{17}$), and captures \textbf{93.9\%} of compact-bank revisit attention at $|t_2-t_1|=9{,}000$ (vs.\ \textbf{5.2\%} for temporal Video-RoPE). Applied zero-shot via our drop-in PyTorch patch (\code{lingbot_verified_patch.py}) to the live \textbf{1.16B} \code{lingbot-map.pt} checkpoint on NVIDIA~H100 streaming real \textbf{TUM-RGBD} sequences (\code{freiburg3_long_office_household} and unseen \code{freiburg2_pioneer_slam}), \code{verified_mode=True} cuts special KV tokens \textbf{66--82$\times$} ($1{,}968 \to 24\text{--}30$), speeds up 400-frame streaming \textbf{+45.8\% to +54.4\%}, and eliminates the end-to-end \texttt{RuntimeError} crash at $T=1024$ on both scenes ($0.1620\,\text{m}$ / $0.2081\,\text{m}$ zero-shot; $0.1297\,\text{m}$ after gentle 150-step rank-16 LoRA, whereas stronger short-window pose-only LoRA ablations degrade global ATE without dense geometry supervision). Closing the perception-to-control loop, we prove model-agnostic Lean~4.36 theorems across planar and full 3D legged platforms: \textbf{perception-aware adaptive gain scheduling} $k_p(\varepsilon)=k_{p,0}/(1+\beta\varepsilon)$, 2-link hybrid-impact dissipation, 3-link bipedal Poincaré contraction (\code{Discovered.BipedUltraContractingAdaptive}: 100\% survival, 10.4$\times$ lower CoT, 0.849 contraction), 12-DOF 3D bipedal walking, stair climbing, and quadruped parkour under live $64\times 80$ egocentric depth-camera perception with 42\% edge-blanking occlusion. Finally, we introduce a policy-agnostic \textbf{Lean-Certified Runtime Safety Shield} (\code{Axioms/VerifiedShield.lean}) and four edge-deployment primitives---a zero-$k_p$-mutation fixed-PD joint-target ($q_{\text{des}}$) torque-headroom shield for daily-retrained ONNX RL policies, an $O(1)$ VRAM-budgeted world-frame metric mapper (\code{Axioms/EdgeMapping.lean}), a batched multi-camera encoder with Lipschitz-bounded embedding-staleness caching (\code{Axioms/InferenceCache.lean}), and a reusable telemetry run auditor (\code{Axioms/TelemetryAudit.lean})---achieving \textbf{100\% canyon clearance with 0 slew violations} on shielded quadruped parkour and \textbf{100\% standard / 83.3\% live occluded depth-cam stair clearance} on the 12-DOF 3D biped (vs.\ 0\% unshielded).
 
 \smallskip
-\textbf{Keywords:} Formal Verification $\cdot$ Lean~4 $\cdot$ Streaming 3D Perception $\cdot$ Rotary Embeddings $\cdot$ Adaptive Robotics Co-Design
+\textbf{Keywords:} Formal Verification $\cdot$ Lean~4 $\cdot$ Streaming 3D Perception $\cdot$ Runtime Safety Shields $\cdot$ 3D Legged Co-Design $\cdot$ Edge Robotics
 \end{quote}
 
 \section{Introduction}
@@ -74,7 +74,8 @@ Building on Lean~4~\cite{demoura2021lean4,mathlib2020lean}, agentic physical for
   \item \textbf{Formal Streaming-3D Audit Case Study (Verified-GCT):} Zero-\texttt{sorry} Lean~4.36 theorems proving all four GCT scaling gaps and constructive resolutions (\code{GCTAxioms.lean}, \code{Axioms/GCTAudit.lean}), mapped line-by-line to \texttt{Robbyant/lingbot-map}.
   \item \textbf{Static-Shape Differentiable Streaming 3D Transformer in JAX:} A full multi-layer streaming transformer (\code{gct_verified_jax.py}) with single-compile \code{jax.jit} $O(1)$ ring-bank KV caching, multi-horizon scaling curves, and orthogonal 4-fix ablations (\code{benchmark_verified_gct.py}).
   \item \textbf{Drop-In PyTorch Patch \& Live 1.16B H100 TUM-RGBD + LoRA Benchmarks:} \code{lingbot_verified_patch.py} validated live on NVIDIA~H100 against the published 1.16B \code{lingbot-map.pt} checkpoint across held-out, unseen, long-horizon ($>1024$), and multi-scene $\mathrm{SE}(3)$ LoRA regimes.
-  \item \textbf{Model-Agnostic Perception-to-Control Theory \& Neuro-Symbolic Gym:} Lean~4.36 proofs for adaptive gain scheduling $k_p(\varepsilon)$, 2-link hybrid impacts, and 3-link bipedal Poincaré contraction, coupled to warm LSP/JAX/MuJoCo~4.1 MAP-Elites discovery and rollback-safe macro-axiom promotion.
+  \item \textbf{Model-Agnostic 2D/3D Legged Co-Design \& Live Depth-Cam Gym:} Lean~4.36 proofs across planar and 12-DOF 3D bipeds and quadrupeds (\code{Axioms/Biped3D.lean}, \code{Axioms/Coupled3D.lean}, \code{Axioms/Quadruped3D.lean}) coupled to warm LSP/JAX/MuJoCo~4.1 MAP-Elites discovery, Lean-reverified continuous pattern-search polish (\code{gym_polish.py}), and live $64\times 80$ occluded depth-camera screening.
+  \item \textbf{Policy-Agnostic Runtime Safety Shields \& Edge Deployment Primitives:} Machine-checked wrapper invariants (\code{Axioms/VerifiedShield.lean}, \code{Axioms/EdgeMapping.lean}, \code{Axioms/InferenceCache.lean}, \code{Axioms/TelemetryAudit.lean}) covering fixed-PD $q_{\text{des}}$ torque headroom (zero $k_p$ mutation), latched-fallen dissipation, $O(1)$ edge VRAM-budgeted world-frame metric mapping, batched multi-camera embedding-reuse caching, and reusable run auditing.
 \end{enumerate}
 
 \section{Related Work}
@@ -346,6 +347,88 @@ Controller / Body & Surv. & CoT & Peak $\tau$ & Poinc. \\
 
 Table~\ref{tab:multilink_coupled} confirms our theorems across JAX and real MuJoCo~4.1 multi-body contact physics. A live 12-step Marin MAP-Elites \texttt{--track biped} sweep (10/12 verified, 0 errors) evolved \code{Discovered.BipedUltraContractingAdaptive}, achieving \textbf{100.0\% survival} (96.9\% across 64 harder adversarial episodes), \textbf{10.4$\times$ lower CoT} ($0.0435 \to 0.0042$), \textbf{2.8$\times$ lower peak active torque} ($8.53\,\text{N}\cdot\text{m}$), and strict Poincaré stride contraction (\textbf{0.849}).
 
+\section{3D Legged Co-Design, Live Depth-Cam Screening \& Runtime Safety Shields}
+Extending our framework from planar models to free-floating 6-DOF 12-joint 3D bipeds and quadrupeds in MuJoCo~4.1, we formalize seven additional tracks (\code{biped3d}, \code{coupled3d}, \code{quadruped3d}, \code{quadruped_climb}, \code{quadruped_parkour}, \code{verified_shield}, and \code{biped3d_climb}) backed by zero-\texttt{sorry} Lean~4.36 proofs in \code{Axioms/Biped3D.lean}, \code{Axioms/Coupled3D.lean}, \code{Axioms/Quadruped3D.lean}, and \code{Axioms/VerifiedShield.lean}.
+
+\begin{theorem}[3D Contact, Stair/Parkour Clearance \& Policy-Agnostic Runtime Shielding]
+For any arbitrary neural command $u_{\text{nn}}\in\mathbb{R}$ (independent of daily-retrained policy weights), the Lean~4.36 shield and 3D locomotion libraries certify:
+\begin{enumerate}
+  \item \textup{\textbf{3D Contact, Foothold \& Icy-Cone Safety:}} Ground-speed-matched touchdown eliminates impact slip (\thmid{touchdown_velocity_zero_slip}); L1 cone projection enforces the 3D Euclidean Coulomb cone under adaptive icy friction $\mu_{\text{eff}}\le\mu_{\text{ice}}$ (\thmid{adaptive_ice_friction_cone_safe}, \thmid{biped_adaptive_ice_ankle_zmp_safe}); and perception-bounded foothold/overhang margins guarantee stone and stair-tread clearance (\thmid{foothold_inside_stone_safe}, \thmid{biped_stair_edge_margin_safe}, \thmid{biped_lift_first_stair_clearance}).
+  \item \textup{\textbf{Policy-Agnostic Runtime Shield (\code{Axioms/VerifiedShield.lean}):}} Symmetric box projection is minimally invasive and transparent on safe commands (\thmid{shield_minimal_intervention_box}); \code{rateSatShield} enforces simultaneous torque saturation $|\tau_{\text{out}}|\le\tau_{\max}$ and slew continuity $|\tau_{\text{out}}-\tau_{\text{prev}}|\le\Delta\tau_{\max}$ (\thmid{shield_rate_and_saturation_safe}); discrete-time CBF projection preserves trunk-tilt forward invariance (\thmid{shield_cbf_tilt_invariance}); and blackout isolation annihilates arbitrary neural torques while strictly dissipating 12-DOF joint power (\thmid{shield_blackout_isolation_dissipates}, \thmid{shield_biped_blackout_isolation_dissipates}).
+\end{enumerate}
+\end{theorem}
+
+To prevent analytic-perception overfitters from displacing vision-robust elites, \code{gym_polish.py} adds two opt-in post-LLM gym stages: (1) \texttt{--polish}, running adaptive coordinate pattern search on Lean-declared real constants with automatic Lean~4 kernel re-verification and rollback; and (2) \texttt{--camera-screen}, triggering live MuJoCo $64\times 80$ egocentric depth-camera evaluation (\code{quad_depth_perception.py}, \code{BipedDepthEstimator}) under \textbf{42\% spatial edge-blanking occlusion} whenever a candidate threatens a vision niche. Table~\ref{tab:3d_legged_v020} summarizes all seven promoted 3D champions in \code{Axioms/Discovered.lean}.
+
+\begin{table}[h]
+\centering
+\caption{Promoted 3D MuJoCo~4.1 Parallax co-design gym champions (\code{Axioms/Discovered.lean}). Live depth-cam suites render real $64\times 80$ egocentric depth frames through a Verified-GCT spatial ring bank under 42\% edge-blanking occlusion, external pushes, IMU blackouts, and OOD neural hallucination bursts.}
+\label{tab:3d_legged_v020}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\rowcolors{2}{black!3}{white}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{>{\raggedright\arraybackslash}p{4.35cm}>{\raggedright\arraybackslash}p{3.95cm}>{\raggedright\arraybackslash}p{2.65cm}>{\raggedright\arraybackslash}p{2.55cm}>{\raggedright\arraybackslash}p{2.85cm}}
+\toprule
+\rowcolor{white}
+\textbf{Track / Champion} & \textbf{Physical \& Perception Regime} & \textbf{Standard} & \textbf{Adversarial} & \textbf{Live $64\times 80$ Cam} \\
+\midrule
+\texttt{biped3d}\newline \thmid{Biped3dPerfectDeadbandAdaptive} &
+  12-DOF 3D biped, deadbanded 2-axis ankle push arrest, paired $\mu$ &
+  \textbf{100\%} (32/32)\newline CoT 0.0066, 47.3 slip &
+  \textbf{100\%} (64/64)\newline CoT 0.0073, 88.2 slip &
+  --- (proprioceptive + drift) \\
+\texttt{coupled3d}\newline \thmid{Coupled3dRobustVerifiedWalker} &
+  12-DOF forward walker + Verified-GCT uneven steps ($3.6\,\text{cm}$) &
+  \textbf{100\%}, $1.90\,\text{m}$\newline $10.0^\circ$ yaw, Poinc.\ 0.71 &
+  \textbf{91.7\%} (22/24)\newline $1.80\,\text{m}$, $14.9^\circ$ yaw &
+  --- (GCT-coupled) \\
+\texttt{quadruped3d}\newline \thmid{Quadruped3dRobustVerifiedTrotter} &
+  12-DOF quadruped diagonal trot, $6.8\,\text{cm}$ steps, $58\,\text{N}$ pushes &
+  \textbf{100\%}, $3.27\,\text{m}$\newline CoT 1.16, $7.3^\circ$ yaw &
+  \textbf{100\%}, $2.95\,\text{m}$\newline CoT 1.32, $11.8^\circ$ yaw &
+  --- (GCT-coupled) \\
+\texttt{quadruped\_climb}\newline \thmid{QuadrupedClimbV3StairChampion} &
+  Cone GRF + Trot$\leftrightarrow$Crawl, terrain pitch, 2-step $21\text{--}25\,\text{cm}$ stairs &
+  \textbf{100\%} climb\newline pass (std + v2 ledges) &
+  \textbf{Pass} 2-step stairs\newline $55\,\text{N}$ push, $9\,\text{Nm}$ yaw &
+  \textbf{Pass} (std + adv)\newline 42\% occ., $64\times 80$ \\
+\texttt{quadruped\_parkour}\newline \thmid{QuadrupedParkourVerifiedChampion} &
+  6 stepping stones over $-0.60\,\text{m}$ chasm + icy stones ($\mu_{\text{ice}}$) &
+  \textbf{100\%} clear (16/16)\newline (vs.\ 0\% unpatched) &
+  Passes stone/gap/ice\newline + push disturbances &
+  \textbf{100\%} clear (6/6)\newline 42\% occ.\ (vs.\ 0\%) \\
+\texttt{verified\_shield}\newline \thmid{VerifiedShieldChampion} &
+  2-layer MLP residual policy + 6-layer Lean runtime shield (chasm+ice) &
+  \textbf{100\%} clear, \textbf{0} drops\newline \textbf{0} slew (vs.\ 0\%, 618) &
+  Shielded OOD bursts\newline + blackout isolation &
+  \textbf{100\%} clear (6/6)\newline \textbf{0} drops, \textbf{0} slew \\
+\texttt{biped3d\_climb}\newline \thmid{Biped3DClimbVerifiedChampion} &
+  12-DOF biped 2-step stairs + icy summit + MLP + Lean shield &
+  \textbf{100\%} clear (16/16)\newline $3.50\,\text{m}$, CoT 2.10, \textbf{0} slew &
+  \textbf{68.8\%} clear (11/16)\newline $3.27\,\text{m}$, \textbf{0} slew viol. &
+  \textbf{83.3\%} clear (5/6)\newline $3.29\,\text{m}$, 0.83 stubs \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+On \code{biped3d_climb}, controlled ablations confirm both layers are load-bearing: disabling the safety shield drops survival to \textbf{0.0\%} across all three suites (59/38/10 slew violations), while disabling Verified-GCT (\code{s_floor=0.20}, temporal RoPE) with the exact same champion controller and shield collapses survival to \textbf{18.8\%} standard and \textbf{50.0\%} live depth-cam.
+
+\section{Edge Deployment Primitives for Fixed-PD RL \& Metric Mapping}
+Real-world deployment of end-to-end depth RL policies on edge accelerators (e.g., 8\,GB shared RAM/VRAM running multi-camera depth streams and daily-retrained ONNX policies) introduces four practical constraints: (i) mutating $k_p$ at runtime breaks policies trained at fixed PD gains; (ii) neural weights change too frequently to verify internally; (iii) unquantized multi-GB vision foundation models cannot starve co-resident depth pipelines; and (iv) per-tick vision encoding is redundant between camera frames. We formalize four hardware-agnostic, Lean-certified primitives addressing these constraints directly:
+
+\begin{theorem}[Fixed-PD $q_{\text{des}}$ Shield, Edge VRAM Budget, Cache Staleness \& Audit Monotonicity]
+With zero \texttt{sorry}s and zero custom axioms:
+\begin{enumerate}
+  \item \textup{\textbf{Zero-$k_p$-Mutation Fixed-PD Shield (\code{Axioms/VerifiedShield.lean}, \code{onnx_shield_harness.py}):}} For fixed $k_p>0$, $k_d$, state $(q,\dot{q})$, and arbitrary neural target $q_{\text{des}}\in\mathbb{R}$, projecting $q_{\text{des}}$ via \code{fixedPDQDesRateShield} guarantees simultaneous torque headroom $|\tau|\le\tau_{\max}-\tau_{\text{margin}}$ and slew continuity $|\tau-\tau_{\text{prev}}|\le\Delta\tau_{\max}$ with exact transparency on safe targets and minimal $L_1$ intervention (\thmid{fixed_pd_qdes_torque_headroom}, \thmid{fixed_pd_qdes_rate_slew_safe}). Monotone fallen latching (\thmid{latched_fallen_passive_safe}) enforces non-positive mechanical power once inverted, while \thmid{nav_velocity_envelope_from_map_uncertainty} scales high-level $(v_{\text{cmd}},\omega_{\text{cmd}})$ by map confidence without touching $(k_p,k_d)$.
+  \item \textup{\textbf{Edge VRAM-Budgeted World-Frame Metric Mapper (\code{Axioms/EdgeMapping.lean}, \code{streaming_world_mapper.py}):}} Whenever static footprints ($M_{\text{model}}+M_{\text{policy}}+M_{\text{sensors}}$) plus peak ring-bank KV storage fit within $M_{\text{budget}}$, total memory obeys $\mathrm{totalEdgeMemory}(t)\le M_{\text{budget}}$ for all $t\in\mathbb{N}$ (\thmid{edge_vram_budget_invariant}), with clamped time-invariant 360$^\circ$/loop spatial phase (\thmid{spatial_grid_360_rope_phase_bounded}) and singularity-free 2.5D elevation error bounds (\thmid{world_frame_grid_elevation_error_bound}).
+  \item \textup{\textbf{Batched Multi-Camera \& Staleness Cache (\code{Axioms/InferenceCache.lean}, \code{multicam_inference_cache.py}):}} Batching $N$ independent camera views matches sequential inference exactly (\thmid{batched_multicam_encoder_equiv}), while reusing cached embeddings for $k\le K_{\text{skip}}$ ticks guarantees $|z_{\text{now}}-z_{\text{cached}}|\le L_{\text{enc}} v_{\max} K_{\text{skip}}\Delta t_{\text{ctrl}}\le\varepsilon_{\text{stale}}$ (\thmid{cached_embedding_max_skip_safe}) with strict amortized latency savings (\thmid{embedding_cache_amortized_latency}).
+  \item \textup{\textbf{Reusable Telemetry Run Auditor (\code{Axioms/TelemetryAudit.lean}, \code{run_audit.py}):}} Formalizes monotone warn/critical torque-headroom alerting with guaranteed hardware reserve (\thmid{torque_headroom_alert_monotone}), camera occlusion bounds in $[0,1]$ (\thmid{camera_occlusion_fraction_bounds}), and hysteresis-gated fall detection (\thmid{sustained_fall_hysteresis_sound}) to mine real-robot runs into JSON/Markdown reports and curriculum counterexamples.
+\end{enumerate}
+\end{theorem}
+
 \section{Neuro-Symbolic Architecture, TCB \& Verification Scaling}
 
 \begin{figure}[h]
@@ -371,13 +454,13 @@ Table~\ref{tab:multilink_coupled} confirms our theorems across JAX and real MuJo
 \label{fig:arch}
 \end{figure}
 
-The soundness TCB consists strictly of (1) the Lean~4.36 kernel, (2) read-only axiom libraries verified via SHA-256 on every step, and (3) \code{lean_extract.py}, which overrides any conflicting simulator parameter with the Lean-declared constant. Static auditing strips nested block comments and rejects \texttt{sorry}, \texttt{admit}, custom \texttt{axiom}, \texttt{native\_decide}, \texttt{unsafe}, \texttt{implemented\_by}, and \texttt{extern}. Warm \texttt{lean --server} LSP workers cut Lean checks \textbf{15--30$\times$} ($4\text{--}8\,\text{s} \to 0.26\,\text{s}$), warm JAX worker pools cut falsification \textbf{30--500$\times$} ($3.5\,\text{s} \to 6\text{--}114\,\text{ms}$), and 12-worker async sweeps run \textbf{5.3--8.3$\times$} faster, producing promoted macro-axioms across all five tracks including \code{Discovered.HighCompactTight} (0/128 Red-Team counterexamples), \code{Discovered.CodesignUltraMediumCompliant} (2-state Lyapunov proof, 26\% lower CoT), and \code{Discovered.CoupledTightUltraCompact} (score \textbf{83.89}, 12{,}576 KV tokens, 0.13\,GFLOPs, 0 slip).
+The soundness TCB consists strictly of (1) the Lean~4.36 kernel, (2) read-only axiom libraries verified via SHA-256 on every step, and (3) \code{lean_extract.py}, which overrides any conflicting simulator parameter with the Lean-declared constant. Static auditing strips nested block comments and rejects \texttt{sorry}, \texttt{admit}, custom \texttt{axiom}, \texttt{native\_decide}, \texttt{unsafe}, \texttt{implemented\_by}, and \texttt{extern}. Warm \texttt{lean --server} LSP workers cut Lean checks \textbf{15--30$\times$} ($4\text{--}8\,\text{s} \to 0.26\,\text{s}$), warm JAX/MuJoCo worker pools cut falsification \textbf{30--500$\times$} ($3.5\,\text{s} \to 6\text{--}114\,\text{ms}$), and optional Lean-reverified pattern search (\code{--polish}) plus elite-triggered live depth-camera screening (\code{--camera-screen}) block analytic-perception overfitters across all twelve tracks, producing promoted macro-axioms from \code{Discovered.HighCompactTight} (0/128 Red-Team counterexamples) and \code{Discovered.CoupledTightUltraCompact} (score \textbf{83.89}, 0 slip) through \code{Discovered.VerifiedShieldChampion} and \code{Discovered.Biped3DClimbVerifiedChampion}.
 
 \section{Discussion, Limitations \& Next Directions}
-Rather than imposing a safety tax, proving structural invariants in Lean~4 unlocks static-shape XLA/JIT compilation ($2{,}258\,\text{FPS}$ in JAX), constant-memory long-horizon survival past $T=1024$ on the live 1.16B PyTorch checkpoint (+46--54\% FPS, 66--82$\times$ fewer KV tokens), and 10.4$\times$ lower bipedal Cost of Transport in MuJoCo~4.1.
+Rather than imposing a safety tax, proving structural invariants in Lean~4 unlocks static-shape XLA/JIT compilation ($2{,}258\,\text{FPS}$ in JAX), constant-memory long-horizon survival past $T=1024$ on the live 1.16B PyTorch checkpoint (+46--54\% FPS, 66--82$\times$ fewer KV tokens), 10.4$\times$ lower bipedal Cost of Transport in MuJoCo~4.1, and 100\% canyon/stair clearance with zero actuator slew violations under OOD neural hallucinations and 42\% live depth-camera occlusion.
 
 \textbf{Limitations \& Next Directions.}
-(1) Lean~4 certifies algebraic perception-to-control invariants, actuator envelopes, and energy contraction, whereas full 3D nonlinear multi-body contact stability remains empirically validated in MuJoCo. (2) Our multi-scene $\mathrm{SE}(3)$ ablation confirms that deeper LoRA adaptation of 1.16B \code{SpatialGridWanRotaryPosEmbed} requires full-window ($W\ge 64$) dense pointmap/depth supervision rather than short-window pose-only loss. (3) Key next directions include full-window dense-geometry LoRA adaptation, quantized edge inference benchmarks, and extending these certified perception-to-control guarantees to higher-DOF legged platforms and real-time 2.5D terrain elevation mapping.
+(1) Lean~4 certifies algebraic perception-to-control invariants, actuator/slew envelopes, edge memory budgets, and cache staleness bounds, whereas full 3D nonlinear multi-body contact stability and real-policy tracking retention remain empirically validated in closed-loop simulation and hardware tests. (2) Our multi-scene $\mathrm{SE}(3)$ ablation confirms that deeper LoRA adaptation of 1.16B \code{SpatialGridWanRotaryPosEmbed} requires full-window ($W\ge 64$) dense pointmap/depth supervision rather than short-window pose-only loss. (3) Key directions for future releases include closing the real-robot MCAP-to-curriculum autoresearch loop on hardware, evaluating compact/quantized streaming 3D backbones under 8\,GB edge budgets, auditing a second streaming-3D foundation model architecture, and extending the gym to lightweight desk-scale smart-servo biped morphologies.
 
 \section*{Acknowledgments}
 This repository, its Lean~4 formal proofs, benchmark suites, and manuscript were developed with AI assistance using \textbf{Google Antigravity} (\textbf{Neon}) for research orchestration and engineering; every theorem is independently machine-checked by the Lean~4.36 kernel with zero \texttt{sorry}s and zero custom axioms, and all empirical results are backed by reproducible scripts. We thank the \textbf{Marin} team (\url{https://marin.io}) for providing free serverless inference via \code{fabric.marin.io} (\code{kimi-k3.1-pro-abliterated} and \code{deepseek-v4.1-flash-1017}), which powered the multi-agent discovery sweeps and Lean~4 proof-repair loops in this work. Live 1.16B NVIDIA~H100 GPU evaluations and LoRA ablations were executed on \textbf{Modal} (\url{https://modal.com}, independent compute; not sponsored).

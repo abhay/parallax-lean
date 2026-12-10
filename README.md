@@ -1,8 +1,8 @@
 # parallax-lean
 
-**Version 0.1.0** — Formal verification and neuro-symbolic co-design for streaming 3D perception and closed-loop robotics in **Lean 4.36**, **JAX**, **PyTorch**, and **MuJoCo 4.1**.
+**Version 0.2.0** — Formal verification and neuro-symbolic co-design for streaming 3D perception, runtime safety shielding, and closed-loop robotics in **Lean 4.36**, **JAX**, **PyTorch**, and **MuJoCo 4.1**.
 
-- **Technical Paper (v0.1.0):** [paper/parallax_lean.pdf](paper/parallax_lean.pdf) ([LaTeX source](paper/parallax_lean.tex))
+- **Technical Paper (v0.2.0):** [paper/parallax_lean.pdf](paper/parallax_lean.pdf) ([LaTeX source](paper/parallax_lean.tex))
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Contributing:** [AGENTS.md](AGENTS.md)
 - **License:** [MIT](LICENSE)
@@ -11,13 +11,14 @@
 
 1. **Lean 4.36 Formal Proofs (`GCTAxioms.lean`, `Axioms/*.lean`):**
    - **Streaming 3D Perception Audit (`GCTAxioms.lean`, `Axioms/GCTAudit.lean`):** Machine-checked refutations and constructive resolutions for 4 scaling gaps in streaming 3D transformers, instantiated as our **Verified-GCT** case study on `Robbyant/lingbot-map`: $O(T)$ KV growth, near-wall $1/s$ gradient blowup, bidirectional-vs-causal window shift, and temporal Video-RoPE loop/horizon crashes.
-   - **Model-Agnostic Robotics Co-Design (`Axioms/CoDesign.lean`, `Axioms/Coupled.lean`, `Axioms/MultiLink.lean`, `Axioms/Biped3Link.lean`):** Perception-aware adaptive gain scheduling $k_p(\varepsilon) = k_{p,0}/(1 + \beta\varepsilon)$ with uniform drift-torque caps, actuator torque-speed envelopes, friction cones, 2-link hybrid-impact energy bounds, and 3-link bipedal Poincaré contraction.
-   - **Promoted Macro-Axioms (`Axioms/Discovered.lean`):** Kernel-verified elites discovered by the MAP-Elites neuro-symbolic gym.
-2. **Verified Streaming 3D Implementations (`gct_verified_jax.py`, `lingbot_verified_patch.py`):**
-   - Full differentiable multi-layer JAX streaming transformer with static-shape $O(1)$ spatially deduplicated ring-bank KV caching (`benchmark_verified_gct.py`).
-   - Drop-in `verified_mode=True` PyTorch runtime patch and `SpatialGridWanRotaryPosEmbed` for `Robbyant/lingbot-map` (`scripts/eval_tum_rgbd.py`, `scripts/finetune_lingbot_lora.py`, `scripts/modal_lingbot_gpu.py`).
-3. **Neuro-Symbolic Co-Design Gym (`orchestrator.py`, `verify.py`, `archive.py`, `promote.py`):**
-   - Warm `lean --server` LSP verification + warm JAX/MuJoCo falsification across 5 tracks (`gct`, `codesign`, `coupled`, `multilink`, `biped`), with SHA-256 axiom integrity checks and authoritative Lean-to-sim parameter reconciliation (`lean_extract.py`).
+   - **2D & 3D Legged Robotics Co-Design (`Axioms/CoDesign.lean`, `Axioms/Coupled.lean`, `Axioms/MultiLink.lean`, `Axioms/Biped3Link.lean`, `Axioms/Biped3D.lean`, `Axioms/Coupled3D.lean`, `Axioms/Quadruped3D.lean`):** Perception-aware adaptive gain scheduling $k_p(\varepsilon) = k_{p,0}/(1 + \beta\varepsilon)$, actuator torque-speed envelopes, 3D Coulomb & icy friction cones, active ankle ZMP / capture-point push arrest, lift-first stair clearance, foothold/overhang barriers, and Poincaré contraction.
+   - **Policy-Agnostic Runtime Safety Shields & Edge Primitives (`Axioms/VerifiedShield.lean`, `Axioms/EdgeMapping.lean`, `Axioms/InferenceCache.lean`, `Axioms/TelemetryAudit.lean`):** Minimally invasive box, rate+saturation, CBF trunk-tilt, blackout isolation, zero-$k_p$-mutation fixed-PD joint-target ($q_{\text{des}}$) torque-headroom shields, monotone latched-fallen dissipation, $O(1)$ edge VRAM budgets, batched multi-camera Lipschitz staleness bounds, and monotone run-audit contracts.
+   - **Promoted Macro-Axioms (`Axioms/Discovered.lean`):** Kernel-verified elites promoted by the Parallax co-design gym across all 12 tracks (including `Discovered.QuadrupedParkourVerifiedChampion`, `Discovered.VerifiedShieldChampion`, and `Discovered.Biped3DClimbVerifiedChampion`).
+2. **Verified Streaming 3D Implementations & Edge Primitives:**
+   - Static-shape differentiable multi-layer JAX streaming transformer (`gct_verified_jax.py`, `benchmark_verified_gct.py`) and drop-in PyTorch `verified_mode=True` patch for `Robbyant/lingbot-map` (`lingbot_verified_patch.py`, `scripts/eval_tum_rgbd.py`, `scripts/finetune_lingbot_lora.py`, `scripts/modal_lingbot_gpu.py`).
+   - Hardware-agnostic edge deployment modules: fixed-PD `q_des` shield + closed-loop ONNX wrapper (`onnx_shield_harness.py`), $O(1)$ VRAM-budgeted world-frame metric mapper (`streaming_world_mapper.py`), batched multi-camera encoder & bounded-staleness embedding cache (`multicam_inference_cache.py`), and schema-configurable telemetry run auditor (`run_audit.py`).
+3. **Parallax Neuro-Symbolic Co-Design Gym (`orchestrator.py`, `gym_polish.py`, `verify.py`, `archive.py`, `promote.py`):**
+   - Warm `lean --server` LSP verification + warm JAX/MuJoCo falsification across 12 tracks (`gct`, `codesign`, `coupled`, `multilink`, `biped`, `biped3d`, `coupled3d`, `quadruped3d`, `quadruped_climb`, `quadruped_parkour`, `verified_shield`, `biped3d_climb`), with SHA-256 axiom integrity checks, authoritative Lean-to-sim extraction (`lean_extract.py`), Lean-reverified continuous pattern-search polish (`--polish`), and elite-triggered live `64×80` occluded depth-camera screening (`--camera-screen`).
 
 ## Quickstart
 
@@ -90,7 +91,7 @@ If you use `parallax-lean` or its formal proofs in your work, please cite it (al
   month   = dec,
   title   = {{Parallax-Lean: Formally Verified Streaming 3D Perception and Closed-Loop Robotics Co-Design}},
   url     = {https://github.com/abhay/parallax-lean},
-  version = {0.1.0},
+  version = {0.2.0},
   year    = {2026}
 }
 ```
